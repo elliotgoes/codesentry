@@ -7,7 +7,7 @@ import re
 import subprocess
 from typing import Iterable, List, Optional, Set, Tuple
 
-from .scan_engine import Finding, _scan_lines, _excluder, read_ignore_file
+from .scan_engine import Finding, _scan_lines, _excluder, file_kind, read_ignore_file
 from .rules_db import SEVERITY_ORDER
 
 MAX_COMMITS = 5000
@@ -69,10 +69,7 @@ def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str =
 
     def flush() -> None:
         if file and lines:
-            ext = os.path.splitext(file)[1].lower()
-            if os.path.basename(file).startswith(".env"):
-                ext = ".env"
-            for f in _scan_lines(lines, ext, file):
+            for f in _scan_lines(lines, file_kind(file), file):
                 if not f.rule_id.startswith("CS-SEC") or SEVERITY_ORDER[f.severity] < threshold:
                     continue
                 key = (f.rule_id, file, f.snippet)
