@@ -3,8 +3,9 @@
 
 import os
 import re
+import hmac
 import fnmatch
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from typing import Callable, Iterable, List, NamedTuple, Optional
 
 from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder
@@ -38,9 +39,14 @@ class Finding:
     snippet: str
     fix: str
     column: int = 1
+    # Equal only for equal secrets (see _secret_id): masked snippets all look the same.
+    # Internal, never part of a report: to_dict() leaves it out.
+    secret_id: str = field(default="", repr=False, compare=False)
 
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        del data["secret_id"]
+        return data
 
 
 class SkippedFile(NamedTuple):
@@ -157,6 +163,37 @@ def _secret_snippet(rule, match) -> str:
     return (text[:a] + mask(match.group("secret"), rule.reveal) + text[b:])[:120]
 
 
+# Random and never leaves this process: outside this run a secret_id says nothing about its secret.
+_RUN_SALT = os.urandom(32)
+
+
+def _private_key(lines: List[str], num: int, start: int) -> str:
+    """The key after a BEGIN header, which ends at offset `start` of line `num`: on the same line
+    (JSON, .env) or on the next ones. "" if its END is missing."""
+    body = []
+    for i in range(num - 1, len(lines)):
+        stop = lines[i].find("-----", start)
+        if stop >= 0:
+            body.append(lines[i][start:stop])
+            return "".join(body) if lines[i].startswith("-----END", stop) else ""
+        body.append(lines[i][start:])
+        start = 0
+    return ""
+
+
+def _secret_id(match, lines: List[str], num: int) -> str:
+    """A hash to tell secrets apart without keeping them. The private key rules match only the
+    BEGIN header, the same in every key, so there it is the key itself that counts, without
+    spaces, line breaks or quotes. "" when that key is not whole in `lines`."""
+    secret = match.groupdict().get("secret")
+    if secret is None:
+        secret = re.sub(r"\\[nr]|\W", "", _private_key(lines, num, match.end()))
+    if not secret:
+        return ""
+    # In a file that is not UTF-8, scan_file drops the odd bytes and the history has U+FFFD instead.
+    return hmac.digest(_RUN_SALT, secret.replace("\ufffd", "").encode("utf-8"), "sha256").hex()
+
+
 # Rules that still look inside commented lines (a secret in a comment is still leaked).
 _KEEP_IN_COMMENTS = ("CS-SEC",)
 _COMMENT_START = ("//", "#", "/*", "* ", "*/", "<!--", "--")
@@ -166,7 +203,7 @@ def _is_comment_line(line: str) -> bool:
     return line.lstrip().startswith(_COMMENT_START)
 
 
-def _scan_lines(lines: Iterable[str], ext: str, path: str) -> List[Finding]:
+def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
     findings: List[Finding] = []
     for num, line in enumerate(lines, 1):
         silenced = _silenced(line)
@@ -182,8 +219,9 @@ def _scan_lines(lines: Iterable[str], ext: str, path: str) -> List[Finding]:
                 if rule.check is not None and not rule.check(match):
                     continue
                 snippet = _secret_snippet(rule, match) if rule.secret else line.strip()[:120]
+                secret_id = _secret_id(match, lines, num) if rule.secret else ""
                 findings.append(Finding(rule.id, rule.name, rule.severity, rule.cwe,
-                                        path, num, snippet, rule.fix, match.start() + 1))
+                                        path, num, snippet, rule.fix, match.start() + 1, secret_id))
     return findings
 
 
