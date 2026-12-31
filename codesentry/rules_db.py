@@ -45,6 +45,14 @@ def _r(rid, name, sev, cwe, regex, fix, secret=False, exts=None, check=None, rev
 
 make_rule = _r  # public name for the extra rule packs
 
+# The key of a hardcoded secret (CS-SEC-007 and CS-SEC-023). It may be quoted
+# ({"password": ...}), prefixed (DB_PASSWORD, client_secret, x-api-key) or
+# camelCase (clientSecret); the keyword must start the key or follow "_", "-"
+# or a lower-to-upper case change. The bounded repeats keep the scan linear on
+# long minified lines.
+SECRET_KEY = (r"(?<![A-Za-z0-9])(?P<key>(?:[A-Za-z0-9_-]{0,40}?(?:[_-]|(?<=[a-z0-9])(?=[A-Z])))?"
+              r"(?i:password|passwd|pwd|senha|secret|api[_-]?key|token|auth)\w{0,40})")
+
 
 # ------------------------------------------------------------ placeholders
 # Short hints that also live inside real words ("Contest", "latest", "todos")
@@ -137,14 +145,8 @@ RULES = [
     _r("CS-SEC-006", "JSON Web Token in source", "MEDIUM", "CWE-798",
        r"\b(?P<secret>eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b",
        "Do not hardcode tokens; issue them at runtime.", True, reveal=3),
-    # The key may be quoted ({"password": ...}), prefixed (DB_PASSWORD,
-    # client_secret, x-api-key) or camelCase (clientSecret); the keyword must
-    # start the key or follow "_", "-" or a lower-to-upper case change. The
-    # bounded repeats keep the scan linear on long minified lines.
     _r("CS-SEC-007", "Hardcoded password / secret", "HIGH", "CWE-798",
-       r"(?<![A-Za-z0-9])(?P<key>(?:[A-Za-z0-9_-]{0,40}?(?:[_-]|(?<=[a-z0-9])(?=[A-Z])))?"
-       r"(?i:password|passwd|pwd|senha|secret|api[_-]?key|token|auth)\w{0,40})"
-       r"['\"]?\s*[:=]\s*(?P<q>['\"])(?P<secret>[^'\"\n]{6,1000})(?P=q)",
+       SECRET_KEY + r"['\"]?\s*[:=]\s*(?P<q>['\"])(?P<secret>[^'\"\n]{6,1000})(?P=q)",
        "Read secrets from environment variables or a secret manager.", True,
        check=_hardcoded_secret),
     _r("CS-SEC-008", "Credentials inside URL", "MEDIUM", "CWE-798",

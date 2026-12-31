@@ -16,7 +16,7 @@ MAX_FILE_BYTES = 1_000_000
 IGNORE_MARKERS = ("nosec", "codesentry:ignore")
 # Generic rules where placeholder values (changeme, your_key...) are not real secrets.
 # The test itself is each rule's `check` (see rules_db).
-PLACEHOLDER_RULES = {"CS-SEC-007", "CS-SEC-008"}
+PLACEHOLDER_RULES = {"CS-SEC-007", "CS-SEC-008", "CS-SEC-023"}
 
 # An ignore marker counts only after a comment opener and as a whole word, so
 # "nosecurity" or a string like "nosecure-..." do not silence the line.

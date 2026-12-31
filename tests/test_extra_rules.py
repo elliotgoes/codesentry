@@ -32,6 +32,7 @@ CASES = [
     ("CS-SEC-020", "a.txt", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n", None),
     ("CS-SEC-021", "a.py", _tok('h = {"Authorization": "Basic ', "dXNlcjpwYXNzd29yZDEyMw==", '"}\n'), 'h = {"Authorization": "Bearer " + t}\n'),
     ("CS-SEC-022", "web.config", _tok('<machineKey validationKey="', HEX32, '" decryptionKey="x" />\n'), '<machineKey validationKey="AutoGenerate" />\n'),
+    ("CS-SEC-023", "a.php", "return ['password' => 'Sup3rS3cretPw99'];\n", "return ['password' => 'required|string|min:8'];\n"),
     # ---- injection
     ("CS-INJ-007", "a.py", "return render_template_string(request.args['t'])\n", 'return render_template_string("<p>hi</p>")\n'),
     ("CS-INJ-008", "a.js", "res.send(ejs.render(req.query.tpl))\n", "res.render('index', {q: req.query.q})\n"),
