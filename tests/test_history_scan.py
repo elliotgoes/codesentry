@@ -243,3 +243,49 @@ def test_no_report_shows_a_secret_or_its_hash(empty, capsys, fmt):
     assert out.count("(commit ") == 1
     for hidden in ("hunter2hunter2", "OutraSenha#2025", "fingerprint", *hashes):
         assert hidden not in out and hidden not in repr(findings)
+
+
+@pytest.mark.parametrize("name", ["my settings.yml", "café.yml", pytest.param('quo"te\t1.yml', marks=pytest.mark.skipif(
+    os.name == "nt", reason="Windows does not allow this name"))])
+def test_odd_file_names(empty, name):
+    """git writes these names with quotes or with a tab at the end."""
+    old = _commit(empty, name, "db:\n  password: Xk9mQ2pLw8Zt\n")           # only a .yml has no quotes
+    _commit(empty, name, "db:\n")
+    assert [(f.file, f.line) for f in _history(empty)] == [(old, 2)]
+
+
+def test_code_that_looks_like_the_header_of_a_patch(empty):
+    old = _commit(empty, "a.py", '++ b/tests/other.py\n@@ -1 +900 @@\npassword = "hunter2hunter2"\n')
+    _commit(empty, "a.py", "x = 1\n")
+    assert [(f.file, f.line) for f in _history(empty)] == [(old, 3)]
+
+
+@pytest.mark.parametrize("setting", ["diff.noprefix=true", "diff.mnemonicPrefix=true", "log.showRoot=false",
+                                     "diff.interHunkContext=50", "color.ui=always", "core.quotePath=false"])
+def test_git_settings_of_the_person_do_not_change_what_is_read(empty, monkeypatch, setting):
+    """With diff.noprefix, which many people use, it read nothing and said "No issues found"."""
+    old = _commit(empty, "café.py", 'a = 1\npassword = "hunter2hunter2"\nb = 2\nc = 3\ntoken = "Xk9mQ2pLw8Zt"\n')
+    _commit(empty, "café.py", "a = 1\nb = 2\nc = 3\n")
+    key, value = setting.split("=")
+    for name, text in (("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", key), ("GIT_CONFIG_VALUE_0", value)):
+        monkeypatch.setenv(name, text)
+    assert sorted((f.file, f.line) for f in _history(empty)) == [(old, 2), (old, 5)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the program is a shell script")
+def test_history_of_a_partial_clone_does_not_fetch_with_the_command_of_its_config(empty, tmp_path_factory, capsys):
+    _commit(empty, "a.py", 'password = "hunter2hunter2"\n')
+    blob = subprocess.run(["git", "rev-parse", "HEAD:a.py"], cwd=empty, check=True, capture_output=True, text=True).stdout.strip()
+    _commit(empty, "a.py", "x = 1\n")
+    outside = tmp_path_factory.mktemp("outside")
+    program = outside / "ssh.sh"
+    program.write_text(f'#!/bin/sh\necho ran > "{outside}/RAN"\nexit 1\n')
+    program.chmod(0o755)
+    (empty / ".git" / "objects" / blob[:2] / blob[2:]).unlink()             # "not downloaded yet"
+    for key, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"),
+                       ("remote.origin.promisor", "true"), ("remote.origin.url", "ssh://host.invalid/x"),
+                       ("core.sshCommand", str(program))):
+        _git(empty, "config", key, value)
+    main([str(empty), "--history"])
+    assert "could not read the git history" in capsys.readouterr().err
+    assert not (outside / "RAN").exists()
