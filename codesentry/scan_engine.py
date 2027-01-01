@@ -6,8 +6,10 @@ import re
 import hmac
 import fnmatch
 from dataclasses import dataclass, asdict, field
+from functools import lru_cache
 from typing import Callable, Iterable, List, NamedTuple, Optional
 
+from .rule_words import RuleIndex, index_rules, lines_to_check
 from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder
 
 DEFAULT_EXCLUDE_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__",
@@ -227,15 +229,19 @@ def _is_comment_line(line: str, ext: str = "") -> bool:
     return s.startswith(_COMMENT_START) or (ext in _DASH_COMMENT_EXTS and s.startswith("--"))
 
 
+@lru_cache(maxsize=None)
+def _rules_for(ext: str) -> RuleIndex:
+    return index_rules([r for r in RULES if r.exts is None or ext in r.exts])
+
+
 def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
     findings: List[Finding] = []
-    for num, line in enumerate(lines, 1):
+    for at, rules in lines_to_check(lines, _rules_for(ext)):
+        num, line = at + 1, lines[at]
         silenced = _silenced(line)
         commented = _is_comment_line(line, ext)
-        for rule in RULES:
+        for rule in rules:
             if commented and not rule.id.startswith(_KEEP_IN_COMMENTS):
-                continue
-            if rule.exts is not None and ext not in rule.exts:
                 continue
             if silenced is not None and (not silenced or rule.id in silenced):
                 continue
