@@ -34,6 +34,7 @@ CASES = [
     ("CS-SEC-021", "a.py", _tok('h = {"Authorization": "Basic ', "dXNlcjpwYXNzd29yZDEyMw==", '"}\n'), 'h = {"Authorization": "Bearer " + t}\n'),
     ("CS-SEC-022", "web.config", _tok('<machineKey validationKey="', HEX32, '" decryptionKey="x" />\n'), '<machineKey validationKey="AutoGenerate" />\n'),
     ("CS-SEC-024", "a.php", "return ['password' => 'Sup3rS3cretPw99'];\n", "return ['password' => 'required|string|min:8'];\n"),
+    ("CS-SEC-025", ".netrc", _tok("machine git.internal login me password ", A, "\n"), "machine git.internal login me\n"),
     # ---- injection
     ("CS-INJ-007", "a.py", "return render_template_string(request.args['t'])\n", 'return render_template_string("<p>hi</p>")\n'),
     ("CS-INJ-008", "a.js", "res.send(ejs.render(req.query.tpl))\n", "res.render('index', {q: req.query.q})\n"),

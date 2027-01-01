@@ -94,13 +94,28 @@ Add a `nosec` or `codesentry:ignore` comment to the line, in any comment style (
 
 To silence only some rules, list them: `# codesentry:ignore[CS-SEC-007]` or `// nosec[CS-INJ-001, CS-CFG-002]`.
 
+## Which files are scanned
+
+Source code and config files go by extension, plus `.html`, `.md` and `.txt`. These are opened too, and only the secret rules apply to them:
+
+| Files | What usually leaks there |
+|---|---|
+| `Dockerfile*`, `*.Dockerfile`, `Containerfile` | secrets in `ENV` and `ARG` |
+| `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.my.cnf`, `~/.aws/credentials` | registry tokens, passwords, access keys |
+| `.pem`, `.key`, `.p8`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` | private keys |
+| `.tfvars` | Terraform variables |
+
+In `.env`, YAML, INI, `.properties`, shell and Dockerfiles a secret is found with or without quotes (`DB_PASSWORD=...`, `password: ...`). Without quotes, a password made only of letters (`POSTGRES_PASSWORD=postgres`) is reported when it is the whole line; labels (`password=Passwort`), states (`password: required`) and names under a token key (`secret: web-tls-2`) are not. References (`${VAR}`, `!vault`, `/run/secrets/db`), password hashes and placeholders are skipped.
+
+A local `.env` that git ignores is scanned as well. If you don't want that on your machine, run with `--exclude .env` instead of adding it to `.codesentryignore`: that way the CI still catches one that gets committed.
+
 ## Rules
 
-CodeSentry ships 123 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
+CodeSentry ships 124 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
 
 | Area | Rule IDs | What it catches |
 |---|---|---|
-| Secrets | CS-SEC-001..024 | AWS, GitHub, GitLab, Slack, npm, Stripe, SendGrid, Telegram, Google, Azure, AI-provider keys; private/PGP keys; JWTs; hardcoded passwords, quoted or unquoted in config files (`.env`, YAML, INI, `.properties`), also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs and Basic headers; ASP.NET machineKey |
+| Secrets | CS-SEC-001..025 | AWS, GitHub, GitLab, Slack, npm, Stripe, SendGrid, Telegram, Google, Azure, AI-provider keys; private/PGP keys; JWTs; hardcoded passwords, with or without quotes, also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs, Basic headers and `.netrc`; ASP.NET machineKey |
 | Injection | CS-INJ-001..016 | `eval`/`exec`, OS commands, SQL/NoSQL/LDAP/XPath built from variables, SSTI, PHP command calls, LLM output executed as code |
 | Files and requests | CS-PTH, CS-LFI, CS-SSR, CS-RED, CS-UPL | path traversal, file inclusion, SSRF, open redirects, unsafe uploads |
 | XSS and DOM | CS-XSS-001..005 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners |

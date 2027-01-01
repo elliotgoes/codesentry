@@ -213,7 +213,7 @@ RULES = [
        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----",
        "Remove the key from the repo, rotate it, and store it outside version control.", True),
     _r("CS-SEC-003", "GitHub token", "HIGH", "CWE-798",
-       r"\b(?P<secret>gh[pousr]_[A-Za-z0-9]{30,})\b",
+       r"\b(?P<secret>gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})\b",
        "Revoke the token on GitHub and use CI secrets instead.", True, reveal=4),
     _r("CS-SEC-004", "Slack token", "HIGH", "CWE-798",
        r"\b(?P<secret>xox[baprs]-[A-Za-z0-9-]{10,})\b",

@@ -12,12 +12,21 @@ from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFI
 
 DEFAULT_EXCLUDE_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__",
                         "dist", "build", ".idea", ".vscode", "target", ".tox"}
-SCAN_EXTS = CODE_EXTS | CONFIG_EXTS | {".html", ".md", ".txt"}
+# Files that hold keys and credentials, plus Dockerfiles: only the secret rules apply to them.
+SECRET_EXTS = frozenset({".pem", ".key", ".p8", ".cnf", ".tfvars", ".netrc", ".dockerfile"})
+SCAN_EXTS = CODE_EXTS | CONFIG_EXTS | SECRET_EXTS | {".html", ".md", ".txt"}
+# Files without a useful extension, and the one the rules should see instead.
+_KIND_BY_NAME = {
+    ".npmrc": ".cnf", ".pypirc": ".cnf", "credentials": ".cnf",  # ~/.aws/credentials
+    ".netrc": ".netrc", "_netrc": ".netrc", ".git-credentials": ".txt",
+    "id_rsa": ".key", "id_dsa": ".key", "id_ecdsa": ".key", "id_ed25519": ".key",
+}
+_DOCKERFILE = re.compile(r"(?:docker|container)file(?:[.-].+)?")
 MAX_FILE_BYTES = 1_000_000
 IGNORE_MARKERS = ("nosec", "codesentry:ignore")
 # Generic rules where placeholder values (changeme, your_key...) are not real secrets.
 # The test itself is each rule's `check` (see rules_db).
-PLACEHOLDER_RULES = {"CS-SEC-007", "CS-SEC-008", "CS-SEC-023", "CS-SEC-024"}
+PLACEHOLDER_RULES = {"CS-SEC-007", "CS-SEC-008", "CS-SEC-023", "CS-SEC-024", "CS-SEC-025"}
 
 # An ignore marker counts only after a comment opener and as a whole word, so
 # "nosecurity" or a string like "nosecure-..." do not silence the line.
@@ -136,6 +145,18 @@ def read_ignore_file(folder: str) -> List[str]:
     return [ln for ln in lines if ln and not ln.startswith("#")]
 
 
+def file_kind(path: str) -> str:
+    """The extension the rules go by. Usually the file's own; .env files, Dockerfiles
+    and credential files (.npmrc, id_rsa...) are known by their name."""
+    name = os.path.basename(path).lower()
+    if name.startswith(".env"):
+        return ".env"
+    ext = os.path.splitext(name)[1]
+    if ext not in SCAN_EXTS and _DOCKERFILE.fullmatch(name):  # not dockerfile_utils.py
+        return ".dockerfile"
+    return _KIND_BY_NAME.get(name, ext)
+
+
 def iter_files(path: str, exclude_globs: Iterable[str] = (), use_ignore_file: bool = True) -> Iterable[str]:
     if use_ignore_file and os.path.isdir(path):
         exclude_globs = list(exclude_globs) + read_ignore_file(path)
@@ -149,8 +170,7 @@ def iter_files(path: str, exclude_globs: Iterable[str] = (), use_ignore_file: bo
                    and not excluded(os.path.join(root, d))]
         for name in files:
             full = os.path.join(root, name)
-            ext = os.path.splitext(name)[1].lower()
-            if (ext in SCAN_EXTS or name.startswith(".env")) and not excluded(full):
+            if file_kind(name) in SCAN_EXTS and not excluded(full):
                 yield full
 
 
@@ -223,10 +243,7 @@ def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
             skipped.append(SkippedFile(path, f"could not be read ({exc.strerror or exc})"))
         return []
 
-    ext = os.path.splitext(path)[1].lower()
-    if os.path.basename(path).startswith(".env"):
-        ext = ".env"
-    return _scan_lines(lines, ext, path)
+    return _scan_lines(lines, file_kind(path), path)
 
 
 def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
