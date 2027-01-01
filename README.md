@@ -107,6 +107,15 @@ Add a `nosec` or `codesentry:ignore` comment to the line, in any comment style (
 
 To silence only some rules, list them: `# codesentry:ignore[CS-SEC-007]` or `// nosec[CS-INJ-001, CS-CFG-002]`.
 
+Say why, and until when, after the marker. Past that day the finding comes back:
+
+```python
+# codesentry:ignore[CS-SEC-007] until=2027-06-01 key of the old server, goes away with it
+token = "..."
+```
+
+`codesentry:ignore` can sit at the end of the line or, as here, alone on the line before (`nosec` only at the end). The report counts what comments silence, and how many of them give no reason.
+
 ## Which files are scanned
 
 Source code and config files go by extension, plus `.html`, `.md` and `.txt`. A copy goes by the name before it: `config.yml.example`, `settings.py.dist` and `wp-config.php.bak` are read as YAML, Python and PHP. These are opened too, and only the secret rules apply to them:

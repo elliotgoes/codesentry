@@ -200,8 +200,8 @@ def _scan_legacy_tls(host: str, port: int, url: str) -> List[Finding]:
             with _warnings.catch_warnings():
                 _warnings.simplefilter("ignore")
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-                ctx.check_hostname = False  # nosec
-                ctx.verify_mode = ssl.CERT_NONE  # nosec
+                ctx.check_hostname = False  # nosec: it only asks which TLS versions the server accepts
+                ctx.verify_mode = ssl.CERT_NONE  # nosec: same
                 ctx.minimum_version = version
                 ctx.maximum_version = version
                 ctx.set_ciphers("ALL:@SECLEVEL=0")
@@ -346,8 +346,8 @@ def scan_site(url: str, min_severity: str = "LOW", warnings: Optional[List[str]]
         findings += tls
         if not cert_ok:
             ctx = ssl.create_default_context()          # keep checking a site with a bad certificate
-            ctx.check_hostname = False  # nosec
-            ctx.verify_mode = ssl.CERT_NONE  # nosec
+            ctx.check_hostname = False  # nosec: the bad certificate is already a finding
+            ctx.verify_mode = ssl.CERT_NONE  # nosec: same
             if warnings is not None:
                 warnings.append("the certificate is not trusted; the other checks ran without verifying it")
         findings += _scan_legacy_tls(host, port, url)

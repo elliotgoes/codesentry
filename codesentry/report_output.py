@@ -6,15 +6,24 @@ import json
 from datetime import datetime, timezone
 from typing import List, Sequence
 
-from .scan_engine import Finding, SkippedFile
+from .scan_engine import Finding, Ignored, SkippedFile
 from .rules_db import RULES, SEVERITY_ORDER
 
 _SARIF_LEVEL = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
 
 
-def as_text(findings: List[Finding]) -> str:
+def ignored_summary(ignored: Sequence[Ignored]) -> str:
+    """One line on the findings that comments in the code silence. Empty when there are none."""
+    if not ignored:
+        return ""
+    bare = sum(1 for i in ignored if not i.reason)
+    return f"Ignored by comments in the code: {len(ignored)}" + (f" ({bare} without a reason)" if bare else "")
+
+
+def as_text(findings: List[Finding], ignored: Sequence[Ignored] = ()) -> str:
+    silenced = ignored_summary(ignored)
     if not findings:
-        return "No issues found."
+        return "No issues found." + (f"\n{silenced}" if silenced else "")
     out = []
     for f in findings:
         out.append(f"[{f.severity}] {f.rule_id} {f.file}:{f.line}")
@@ -24,6 +33,8 @@ def as_text(findings: List[Finding]) -> str:
     counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITY_ORDER}
     out.append(f"\nTotal: {len(findings)} | HIGH: {counts['HIGH']} | "
                f"MEDIUM: {counts['MEDIUM']} | LOW: {counts['LOW']}")
+    if silenced:
+        out.append(silenced)
     return "\n".join(out)
 
 
@@ -91,7 +102,8 @@ h1{margin:0;font-size:28px;letter-spacing:.35em;color:#ff5f5f;font-weight:700}
 pre{margin:6px 0;padding:8px 10px;background:#141414;color:#9e9e9e;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
 .fix{color:#8a8a8a}
 .ok{color:#5fd75f}
-.note{color:#6c6c6c;margin-top:30px}
+.note{color:#8a8a8a;margin-top:30px;word-break:break-word}
+.note summary{cursor:pointer}
 .hide{display:none}
 """
 
@@ -108,7 +120,7 @@ _CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline
 
 
 def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile] = (),
-            generated: str = "") -> str:
+            generated: str = "", ignored: Sequence[Ignored] = ()) -> str:
     """One self-contained page (no external files, no network). Everything that comes from the
     scanned code is escaped."""
     esc = html.escape
@@ -128,6 +140,11 @@ def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile
             f'<div class="fix">fix: {esc(f.fix)}</div></article>')
     body = "\n".join(cards) if cards else '<p class="ok">No issues found.</p>'
     notes = "".join(f'<div>skipped {esc(s.file)}: {esc(s.reason)}</div>' for s in skipped)
+    if ignored:
+        rows = "".join(f"<div>{esc(i.finding.rule_id)} {esc(i.finding.file)}:{i.finding.line}"
+                       + (f" until {esc(i.until)}" if i.until else "") + f": {esc(i.reason or 'no reason given')}</div>"
+                       for i in ignored)
+        notes += f"<details><summary>{esc(ignored_summary(ignored))}</summary>{rows}</details>"
     note_block = f'<div class="note">{notes}</div>' if notes else ""
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'

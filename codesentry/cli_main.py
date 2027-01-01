@@ -7,7 +7,7 @@ import argparse
 
 from . import __version__
 from .scan_engine import scan, by_importance, MAX_FILE_BYTES
-from .report_output import as_text, as_json, as_sarif, as_html
+from .report_output import as_text, as_json, as_sarif, as_html, ignored_summary
 from .rules_db import SEVERITY_ORDER
 from .deps_check import check_deps, find_manifests, not_checked_warning, DepsError
 from .history_scan import scan_history, is_git_repo, HistoryError
@@ -106,8 +106,8 @@ def main(argv=None) -> int:
         if not os.path.isdir(os.path.dirname(args.output) or "."):
             return _output_error(args.output, "folder not found")
 
-    skipped = []
-    findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped) if local else []
+    skipped, ignored = [], []
+    findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped, ignored=ignored) if local else []
     warnings = []
     if args.deps and local:
         unchecked: list = []
@@ -129,7 +129,7 @@ def main(argv=None) -> int:
     for link in links:
         try:
             findings += scan_repo(link, args.min_severity, args.exclude, args.max_file_size, skipped,
-                                  args.keep, args.deps, warnings)
+                                  args.keep, args.deps, warnings, ignored)
         except RepoError as exc:
             print(f"codesentry: {link}: {exc}", file=sys.stderr)
             return 2
@@ -139,21 +139,24 @@ def main(argv=None) -> int:
         except SiteError as exc:
             print(f"codesentry: {exc}", file=sys.stderr)
             return 2
-    findings = sorted((f for f in findings if SEVERITY_ORDER[f.confidence] >= SEVERITY_ORDER[args.min_confidence]),
-                      key=by_importance)
+    sure = SEVERITY_ORDER[args.min_confidence]
+    findings = sorted((f for f in findings if SEVERITY_ORDER[f.confidence] >= sure), key=by_importance)
+    ignored = [i for i in ignored if SEVERITY_ORDER[i.finding.confidence] >= sure]
     for w in warnings:
         print(f"codesentry: {w}", file=sys.stderr)
     for s in skipped:
         print(f"codesentry: skipped {s.file}: {s.reason}", file=sys.stderr)
+    if ignored and args.format != "text":  # the text report says it
+        print(f"codesentry: {ignored_summary(ignored)}", file=sys.stderr)
 
     if args.format == "json":
         report = as_json(findings)
     elif args.format == "html":
-        report = as_html(findings, __version__, skipped)
+        report = as_html(findings, __version__, skipped, ignored=ignored)
     elif args.format == "sarif":
         report = as_sarif(findings, __version__, skipped)
     else:
-        report = as_text(findings)
+        report = as_text(findings, ignored)
 
     if args.output:
         try:

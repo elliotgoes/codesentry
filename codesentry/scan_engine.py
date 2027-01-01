@@ -9,6 +9,7 @@ import hmac
 import fnmatch
 from bisect import bisect_left
 from dataclasses import dataclass, asdict, field
+from datetime import date
 from functools import lru_cache
 from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
 
@@ -50,11 +51,15 @@ _BY_NAME_RULES = {"CS-SEC-007", "CS-SEC-023", "CS-SEC-024"}
 
 # An ignore marker counts only after a comment opener and as a whole word, so
 # "nosecurity" or a string like "nosecure-..." do not silence the line.
-# "codesentry:ignore[CS-SEC-007, CS-CFG-002]" silences only the listed rules.
+# "codesentry:ignore[CS-SEC-007, CS-CFG-002] until=2027-06-01 reason" silences only the
+# listed rules, and only up to that day. Alone in a comment, it counts for the line below.
 # Two searches, not one regex: a single "opener.*?marker" pattern restarts at
 # every "#" and is quadratic on a long line.
 _COMMENT = re.compile(r"#|//|/\*|<!--|--")
-_MARKER = re.compile(r"(?<![\w:-])(?:nosec|codesentry:ignore)(?![\w-])(?:\[(?P<ids>[^\]]*)\])?")
+_MARKER = re.compile(r"(?<![\w:-])(?:nosec|codesentry:ignore)(?![\w-])(?:\[(?P<ids>[^\]]*)\])?(?P<rest>[^\n]*)")
+_UNTIL = re.compile(r"(?<![\w-])until(?:\s*=\s*|\s*:?\s*(?=\d{4}-))([^\s,;)]*)")
+_MARK_ABOVE = re.compile(r"\s*(?:#|//|/\*|<!--|--)\s*codesentry:ignore(?![\w-])")
+_MARKS_ABOVE = 5  # lines; a limit, so a file full of them is still read in linear time
 
 
 @dataclass
@@ -99,14 +104,57 @@ def _is_placeholder(text: str) -> bool:
     return is_placeholder(text)
 
 
-def _silenced(line: str) -> Optional[frozenset]:
-    """None: nothing is silenced. Empty set: every rule. Otherwise the listed ids."""
+class Ignored(NamedTuple):
+    """A finding that a comment in the code silences."""
+    finding: Finding
+    until: str      # "" = no end
+    reason: str
+
+
+class _Mark(NamedTuple):
+    rules: frozenset  # empty: every rule
+    until: str
+    reason: str
+
+    def valid(self) -> bool:
+        """Up to the last day, included. A date that cannot be read is not valid: a typo must not
+        silence a finding for good."""
+        if not self.until:
+            return True
+        try:
+            return len(self.until) == 10 and date.fromisoformat(self.until) >= _today()
+        except ValueError:
+            return False
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _mark(line: str) -> Optional[_Mark]:
+    """The ignore comment of a line, if there is one."""
+    if not any(marker in line for marker in IGNORE_MARKERS):
+        return None
     opener = _COMMENT.search(line)
     m = _MARKER.search(line, opener.end()) if opener else None
     if not m:
         return None
-    ids = m.group("ids")
-    return frozenset(i.upper() for i in re.split(r"[\s,]+", ids) if i) if ids else frozenset()
+    rest = re.sub(r"(?:\*/|-->).*", "", m.group("rest"))
+    until = _UNTIL.search(rest)
+    return _Mark(frozenset(i.upper() for i in re.split(r"[\s,]+", m.group("ids") or "") if i),
+                 (until.group(1).rstrip(".") or "?") if until else "",
+                 " ".join(_UNTIL.sub("", rest).split()).strip(" :-"))
+
+
+def _marks(lines: List[str], at: int) -> List[_Mark]:
+    """The ignore comments that count for a line: its own, and the ones right above it that are alone in
+    their line and start by `codesentry:ignore`. Text that only mentions the marker does not count there."""
+    marks = [_mark(lines[at])]
+    for line in lines[max(at - _MARKS_ABOVE, 0):at][::-1]:
+        if not _MARK_ABOVE.match(line) or re.search(r"(?:\*/|-->)\s*\S", line):
+            break
+        marks.append(_mark(line))
+    return [m for m in marks if m]
 
 
 def _glob_regex(glob: str) -> "re.Pattern":
@@ -335,36 +383,47 @@ def _rules_for(ext: str) -> RuleIndex:
     return index_rules([r for r in RULES if r.exts is None or ext in r.exts])
 
 
-def _scan_lines(lines: List[str], ext: str, path: str, place: str = "") -> List[Finding]:
-    """`place`: the path inside the scanned folder, which says whether this is a test or an example."""
+def _scan_lines(lines: List[str], ext: str, path: str, place: str = "",
+                ignored: Optional[List[Ignored]] = None) -> List[Finding]:
+    """`place`: the path inside the scanned folder, which says whether this is a test or an example.
+    What an ignore comment silences goes to `ignored`, if given."""
     findings: List[Finding] = []
     example = is_test_or_example(place)
     for at, rules in lines_to_check(lines, _rules_for(ext)):
         num, line = at + 1, lines[at]
-        silenced = _silenced(line)
-        if silenced is not None and not silenced:
-            continue
         commented = _is_comment_line(line, ext)
         found = [(rule, match) for rule in rules
                  if not commented or rule.id.startswith(_KEEP_IN_COMMENTS)
                  for match in rule.pattern.finditer(line)
                  if rule.check is None or rule.check(match)]
+        if not found:
+            continue
+        marks = _marks(lines, at)
         # A finding shows its line, so it hides all the secrets there, also the silenced ones.
         secrets = _secrets_in(found)
         whole = _hide(line, 0, len(line), secrets).strip()[:120]
         for rule, match, severity in _one_per_secret(found):
-            if silenced and rule.id in silenced:
-                continue
             snippet = _hide(line, *match.span(), secrets)[:120] if rule.secret else whole
-            findings.append(Finding(rule.id, rule.name, severity, rule.cwe,
-                                    path, num, snippet, rule.fix, match.start() + 1,
-                                    _fingerprint(match, lines, num) if rule.secret else "",
-                                    _confidence(rule, match, example)))
+            finding = Finding(rule.id, rule.name, severity, rule.cwe,
+                              path, num, snippet, rule.fix, match.start() + 1,
+                              _fingerprint(match, lines, num) if rule.secret else "",
+                              _confidence(rule, match, example))
+            own = [m for m in marks if not m.rules or rule.id in m.rules]
+            mark = next((m for m in own if m.valid()), None)
+            if mark:
+                if ignored is not None:
+                    ignored.append(Ignored(finding, mark.until, mark.reason))
+                continue
+            if own:
+                finding.fix += (f" Its ignore comment no longer counts: until={own[0].until} is over, "
+                                "or is not a date such as 2027-06-01.")
+            findings.append(finding)
     return findings
 
 
 def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
-              skipped: Optional[List[SkippedFile]] = None, place: str = "") -> List[Finding]:
+              skipped: Optional[List[SkippedFile]] = None, place: str = "",
+              ignored: Optional[List[Ignored]] = None) -> List[Finding]:
     """Scan one file. Files over `max_file_bytes` (0 or None: no limit) and
     unreadable files are not scanned, and are appended to `skipped` if given.
     A file without extension is scanned only if it is text: programs have none either."""
@@ -385,23 +444,27 @@ def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
             skipped.append(SkippedFile(path, f"could not be read ({exc.strerror or exc})"))
         return []
 
-    return _scan_lines(lines, file_kind(path), path, place)
+    return _scan_lines(lines, file_kind(path), path, place, ignored)
 
 
 def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
          min_severity: str = "LOW", max_file_bytes: Optional[int] = MAX_FILE_BYTES,
          skipped: Optional[List[SkippedFile]] = None,
-         use_ignore_file: bool = True) -> List[Finding]:
+         use_ignore_file: bool = True, ignored: Optional[List[Ignored]] = None) -> List[Finding]:
+    """Files that were not scanned go to `skipped`, and findings that a comment silences to `ignored`."""
     threshold = SEVERITY_ORDER[min_severity]
     exclude_globs = list(exclude_globs)
     results: List[Finding] = []
+    silenced: List[Ignored] = []
     for p in paths:
         # A relative path counts as it was typed: `codesentry tests/` scans tests. An absolute one only
         # from the scanned folder on: the folders above it say nothing about the code.
         above = (p if os.path.isdir(p) else os.path.dirname(p)) if os.path.isabs(p) else ""
         for f in iter_files(p, exclude_globs, use_ignore_file):
             place = os.path.relpath(f, above) if above else f
-            results += [x for x in scan_file(f, max_file_bytes, skipped, place)
+            results += [x for x in scan_file(f, max_file_bytes, skipped, place, silenced)
                         if SEVERITY_ORDER[x.severity] >= threshold]
+    if ignored is not None:
+        ignored += [x for x in silenced if SEVERITY_ORDER[x.finding.severity] >= threshold]
     results.sort(key=by_importance)
     return results
