@@ -8,9 +8,10 @@ from .rules_db import (SECRET_KEY, PASSWORD_HASH, make_rule as _r, is_placeholde
 
 CONFIG_NET = frozenset({".config"})
 PHP_RUBY = frozenset({".php", ".rb"})
-# Files where values are usually written without quotes.
+# Files where values are usually written without quotes. "" is a file without extension.
 UNQUOTED = frozenset({".env", ".ini", ".cfg", ".cnf", ".conf", ".properties", ".toml", ".yaml", ".yml",
-                      ".sh", ".dockerfile"})
+                      ".sh", ".bat", ".cmd", ".dockerfile", "",
+                      ".example", ".sample", ".dist", ".template", ".tmpl", ".tpl", ".j2"})
 
 # ------------------------------------------------------------ unquoted values (CS-SEC-023)
 # Without quotes there is little to tell a secret from any other setting. The keyword must end the

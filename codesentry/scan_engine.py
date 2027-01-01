@@ -1,6 +1,8 @@
 # scan_engine.py
 # Core scanning logic: walks files, applies rules, returns findings.
 
+import codecs
+import io
 import os
 import re
 import hmac
@@ -14,9 +16,22 @@ from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFI
 
 DEFAULT_EXCLUDE_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__",
                         "dist", "build", ".idea", ".vscode", "target", ".tox"}
-# Files that hold keys and credentials, plus Dockerfiles: only the secret rules apply to them.
-SECRET_EXTS = frozenset({".pem", ".key", ".p8", ".cnf", ".tfvars", ".netrc", ".dockerfile"})
+# Only the secret rules apply to these: keys and credentials, databases and state, documents,
+# templates, and languages without rules of their own. "" is a file without extension.
+SECRET_EXTS = frozenset("""
+    .pem .key .p8 .ppk .cnf .tfvars .netrc .dockerfile .ovpn .pubxml .publishsettings .plist
+    .sql .tfstate .har .ipynb .rst
+    .example .sample .dist .template .tmpl .tpl .j2 .hcl .nomad
+    .gradle .groovy .scala .swift .dart .ex .exs .hs .pl .pm .ps1 .psm1 .bat .cmd .r .jl .clj .m .mm .vb
+""".split()) | {""}
 SCAN_EXTS = CODE_EXTS | CONFIG_EXTS | SECRET_EXTS | {".html", ".md", ".txt"}
+# The same language under another extension.
+_SAME_AS = {".mjs": ".js", ".cjs": ".js", ".mts": ".ts", ".cts": ".ts", ".pyw": ".py", ".phtml": ".php",
+            ".bash": ".sh", ".zsh": ".sh", ".ksh": ".sh", ".bats": ".sh",
+            ".htm": ".html", ".markdown": ".md", ".mdx": ".md"}
+# A copy of another file: config.yml.example and wp-config.php.bak go by what comes before.
+_COPIES = frozenset({".example", ".sample", ".dist", ".template", ".tmpl", ".tpl", ".j2",
+                     ".bak", ".old", ".orig", ".save"})
 # Files without a useful extension, and the one the rules should see instead.
 _KIND_BY_NAME = {
     ".npmrc": ".cnf", ".pypirc": ".cnf", "credentials": ".cnf",  # ~/.aws/credentials
@@ -152,9 +167,12 @@ def file_kind(path: str) -> str:
     name = os.path.basename(path).lower()
     if name.startswith(".env"):
         return ".env"
-    ext = os.path.splitext(name)[1]
-    if ext not in SCAN_EXTS and _DOCKERFILE.fullmatch(name):  # not dockerfile_utils.py
-        return ".dockerfile"
+    stem, ext = os.path.splitext(name)
+    if ext in _COPIES and file_kind(stem) in SCAN_EXTS - {""}:
+        return file_kind(stem)
+    ext = _SAME_AS.get(ext, ext)
+    if ext not in CODE_EXTS | CONFIG_EXTS | {".md", ".html", ".txt"} and _DOCKERFILE.fullmatch(name):
+        return ".dockerfile"  # not dockerfile_utils.py
     return _KIND_BY_NAME.get(name, ext)
 
 
@@ -258,15 +276,20 @@ def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
 def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
               skipped: Optional[List[SkippedFile]] = None) -> List[Finding]:
     """Scan one file. Files over `max_file_bytes` (0 or None: no limit) and
-    unreadable files are not scanned, and are appended to `skipped` if given."""
+    unreadable files are not scanned, and are appended to `skipped` if given.
+    A file without extension is scanned only if it is text: programs have none either."""
     try:
-        size = os.path.getsize(path)
-        if max_file_bytes and size > max_file_bytes:
-            if skipped is not None:
-                skipped.append(SkippedFile(path, f"larger than {max_file_bytes} bytes ({size} bytes)"))
-            return []
-        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
-            lines = fh.readlines()
+        with open(path, "rb") as fh:
+            head = fh.peek()
+            utf16 = head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))  # SQL Server and PowerShell
+            if b"\0" in head and not utf16 and file_kind(path) == "":
+                return []
+            size = os.path.getsize(path)
+            if max_file_bytes and size > max_file_bytes:
+                if skipped is not None:
+                    skipped.append(SkippedFile(path, f"larger than {max_file_bytes} bytes ({size} bytes)"))
+                return []
+            lines = io.TextIOWrapper(fh, encoding="utf-16" if utf16 else "utf-8", errors="ignore").readlines()
     except OSError as exc:
         if skipped is not None:
             skipped.append(SkippedFile(path, f"could not be read ({exc.strerror or exc})"))

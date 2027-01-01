@@ -96,16 +96,19 @@ To silence only some rules, list them: `# codesentry:ignore[CS-SEC-007]` or `// 
 
 ## Which files are scanned
 
-Source code and config files go by extension, plus `.html`, `.md` and `.txt`. These are opened too, and only the secret rules apply to them:
+Source code and config files go by extension, plus `.html`, `.md` and `.txt`. A copy goes by the name before it: `config.yml.example`, `settings.py.dist` and `wp-config.php.bak` are read as YAML, Python and PHP. These are opened too, and only the secret rules apply to them:
 
 | Files | What usually leaks there |
 |---|---|
 | `Dockerfile*`, `*.Dockerfile`, `Containerfile` | secrets in `ENV` and `ARG` |
 | `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.my.cnf`, `~/.aws/credentials` | registry tokens, passwords, access keys |
 | `.pem`, `.key`, `.p8`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` | private keys |
-| `.tfvars` | Terraform variables |
+| `.tfvars`, `.tfstate` | Terraform variables, and every password the state keeps in plain text |
+| `.sql`, `.har`, `.ipynb`, `.plist`, `.rst`, `.example`, `.template` and similar | dumps, browser recordings, notebooks, documents and templates with a real value left in |
+| files without extension: `Makefile`, `Jenkinsfile`, `.bashrc`, scripts | passwords in `export` and in commands. Programs, which have no extension either, are left alone |
+| `.gradle`, `.groovy`, `.scala`, `.swift`, `.dart`, `.ex`, `.hs`, `.pl`, `.ps1`, `.bat` and a few more | languages that have no rules of their own here |
 
-In `.env`, YAML, INI, `.properties`, shell and Dockerfiles a secret is found with or without quotes (`DB_PASSWORD=...`, `password: ...`). Without quotes, a password made only of letters (`POSTGRES_PASSWORD=postgres`) is reported when it is the whole line; labels (`password=Passwort`), states (`password: required`) and names under a token key (`secret: web-tls-2`) are not. References (`${VAR}`, `!vault`, `/run/secrets/db`), password hashes and placeholders are skipped.
+In `.env`, YAML, INI, `.properties`, shell, Dockerfiles, templates and files without extension a secret is found with or without quotes (`DB_PASSWORD=...`, `password: ...`). Without quotes, a password made only of letters (`POSTGRES_PASSWORD=postgres`) is reported when it is the whole line; labels (`password=Passwort`), states (`password: required`) and names under a token key (`secret: web-tls-2`) are not. References (`${VAR}`, `!vault`, `/run/secrets/db`), password hashes and placeholders are skipped.
 
 A local `.env` that git ignores is scanned as well. If you don't want that on your machine, run with `--exclude .env` instead of adding it to `.codesentryignore`: that way the CI still catches one that gets committed.
 

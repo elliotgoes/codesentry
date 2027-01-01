@@ -204,7 +204,7 @@ def test_only_secret_rules_apply_to_credential_files_and_dockerfiles(tmp_path):
 
 
 def test_unrelated_files_are_still_not_opened(tmp_path):
-    for name in ("id_rsa.pub", "photo.png", "Makefile", "mydockerfile", "data.bin"):
+    for name in ("id_rsa.pub", "photo.png", "style.css", "data.bin"):
         _write(tmp_path, name, f"API_KEY={TOKEN}\n")
     assert list(iter_files(str(tmp_path))) == []
 
