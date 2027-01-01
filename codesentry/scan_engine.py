@@ -7,9 +7,10 @@ import os
 import re
 import hmac
 import fnmatch
+from bisect import bisect_right
 from dataclasses import dataclass, asdict, field
 from functools import lru_cache
-from typing import Callable, Iterable, List, NamedTuple, Optional
+from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
 
 from .rule_words import RuleIndex, index_rules, lines_to_check
 from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder
@@ -193,14 +194,38 @@ def iter_files(path: str, exclude_globs: Iterable[str] = (), use_ignore_file: bo
                 yield full
 
 
-def _secret_snippet(rule, match) -> str:
-    """The match with only its secret masked: `password = "****"`, `AKIA****`."""
-    text = match.group(0)
-    if "secret" not in rule.pattern.groupindex or match.start("secret") < 0:
-        return mask(text, rule.reveal)
-    a = match.start("secret") - match.start()
-    b = match.end("secret") - match.start()
-    return (text[:a] + mask(match.group("secret"), rule.reveal) + text[b:])[:120]
+def _secret_span(match) -> Tuple[int, int]:
+    """Where the secret is in the line. The private key rules match only the BEGIN header, and the
+    key comes after it: up to the next header, or to the end of the line."""
+    if match.groupdict().get("secret") is not None:
+        return match.span("secret")
+    end = match.string.find("-----", match.end())
+    return match.start(), end if end >= 0 else len(match.string)
+
+
+def _secrets_in(found) -> List[Tuple[int, int, int]]:
+    """(start, end, characters to reveal) of every secret of one line, in order. Secrets that overlap
+    become one, and it only keeps a public prefix if all of them start and end together."""
+    spans: List[Tuple[int, int, int]] = []
+    for a, b, reveal in sorted((*_secret_span(m), rule.reveal) for rule, m in found if rule.secret):
+        if spans and a < spans[-1][1]:
+            x, y, r = spans[-1]
+            spans[-1] = (x, max(y, b), max(r, reveal) if (x, y) == (a, b) else 0)
+        else:
+            spans.append((a, b, reveal))
+    return spans
+
+
+def _hide(line: str, start: int, end: int, secrets: List[Tuple[int, int, int]]) -> str:
+    """line[start:end] with every secret masked: `password = "****"`, `AKIA****`."""
+    out, at, i = [], start, bisect_right(secrets, (start,))
+    if i and secrets[i - 1][1] > start:     # one that starts before and is still open
+        i -= 1
+    while i < len(secrets) and secrets[i][0] < end:
+        a, b, reveal = secrets[i]
+        out += [line[at:a], mask(line[a:b], reveal)]
+        at, i = b, i + 1
+    return "".join(out) + line[at:end]
 
 
 # Random and never leaves this process: outside this run a fingerprint says nothing about its secret.
@@ -257,19 +282,23 @@ def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
     for at, rules in lines_to_check(lines, _rules_for(ext)):
         num, line = at + 1, lines[at]
         silenced = _silenced(line)
+        if silenced is not None and not silenced:
+            continue
         commented = _is_comment_line(line, ext)
-        for rule in rules:
-            if commented and not rule.id.startswith(_KEEP_IN_COMMENTS):
+        found = [(rule, match) for rule in rules
+                 if not commented or rule.id.startswith(_KEEP_IN_COMMENTS)
+                 for match in rule.pattern.finditer(line)
+                 if rule.check is None or rule.check(match)]
+        # A finding shows its line, so it hides all the secrets there, also the silenced ones.
+        secrets = _secrets_in(found)
+        whole = _hide(line, 0, len(line), secrets).strip()[:120]
+        for rule, match in found:
+            if silenced and rule.id in silenced:
                 continue
-            if silenced is not None and (not silenced or rule.id in silenced):
-                continue
-            for match in rule.pattern.finditer(line):
-                if rule.check is not None and not rule.check(match):
-                    continue
-                snippet = _secret_snippet(rule, match) if rule.secret else line.strip()[:120]
-                findings.append(Finding(rule.id, rule.name, rule.severity, rule.cwe,
-                                        path, num, snippet, rule.fix, match.start() + 1,
-                                        _fingerprint(match, lines, num) if rule.secret else ""))
+            snippet = _hide(line, *match.span(), secrets)[:120] if rule.secret else whole
+            findings.append(Finding(rule.id, rule.name, rule.severity, rule.cwe,
+                                    path, num, snippet, rule.fix, match.start() + 1,
+                                    _fingerprint(match, lines, num) if rule.secret else ""))
     return findings
 
 
