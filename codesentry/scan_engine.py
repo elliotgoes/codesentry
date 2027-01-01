@@ -16,8 +16,11 @@ from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
 from .rule_words import RuleIndex, index_rules, lines_to_check
 from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder
 
-DEFAULT_EXCLUDE_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__",
-                        "dist", "build", ".idea", ".vscode", "target", ".tox"}
+# Dependencies, what tools build, and their caches, which quote the code: .pytest_cache holds the name
+# of every test, with its parameters, in a file without extension.
+DEFAULT_EXCLUDE_DIRS = {".git", ".hg", ".svn", "node_modules", "venv", ".venv", "__pycache__",
+                        "dist", "build", ".idea", ".vscode", "target", ".tox", ".nox",
+                        ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis"}
 # Only the secret rules apply to these: keys and credentials, databases and state, documents,
 # templates, and languages without rules of their own. "" is a file without extension.
 SECRET_EXTS = frozenset("""

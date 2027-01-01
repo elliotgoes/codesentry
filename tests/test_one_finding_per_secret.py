@@ -4,7 +4,7 @@ import pytest
 
 from codesentry.cli_main import main
 from codesentry.scan_engine import scan_file
-from tests.test_tokens import HEX, MIXED, _tok
+from test_tokens import HEX, MIXED, _tok
 
 GH = _tok("ghp", "_", MIXED[:36])
 AWS = _tok("AKIA", "5XQ2ZK7WM3NPLRTB")

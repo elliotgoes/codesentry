@@ -66,3 +66,13 @@ def test_dumps_saved_on_windows_are_read(tmp_path, encoding):
     (tmp_path / "dump.sql").write_bytes(bom + text.encode(encoding))
     [hit] = scan_file(str(tmp_path / "dump.sql"))
     assert (hit.line, hit.snippet) == (2, "password = '****'")
+
+
+@pytest.mark.parametrize("folder", [".pytest_cache/v/cache", ".mypy_cache/3.12", ".ruff_cache/0.9", ".hypothesis", ".nox/tests", ".svn"])
+def test_caches_that_quote_the_code_are_not_scanned(tmp_path, folder):
+    """Running pytest and then codesentry used to bring the parameters of the tests as findings."""
+    (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / folder / "nodeids").write_text("\"tests/test_a.py::test_b[password = 'Xk9mQ2pLw8Zt']\"\n")
+    assert scan([str(tmp_path)]) == []
+    (tmp_path / "nodeids").write_text("\"tests/test_a.py::test_b[password = 'Xk9mQ2pLw8Zt']\"\n")
+    assert len(scan([str(tmp_path)])) == 1

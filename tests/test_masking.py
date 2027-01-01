@@ -4,8 +4,8 @@ import pytest
 
 from codesentry.report_output import as_html, as_json, as_sarif, as_text
 from codesentry.scan_engine import scan_file
-from tests.test_extra_rules import CASES
-from tests.test_tokens import TOKENS, _tok
+from test_extra_rules import CASES
+from test_tokens import TOKENS, _tok
 
 KEY = _tok("AKIA", "5XQ2ZK7WM3NPLRTB")
 
