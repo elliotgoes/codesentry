@@ -94,6 +94,13 @@ def test_secrets_that_look_a_bit_like_the_ones_above_are_still_found(tmp_path, l
     assert "CS-SEC-007" in _ids(tmp_path, "a.js", line + "\n")
 
 
+def test_state_or_type_is_not_a_secret(tmp_path):
+    assert _ids(tmp_path, "main.tf", 'http_tokens = "required"\n') == []                 # what AWS recommends
+    assert _ids(tmp_path, "api.json", '{"access_token": "string", "password": "Required"}\n') == []
+    assert _ids(tmp_path, "t.py", 'token = "invalid"\n') == []
+    assert _ids(tmp_path, "t.py", 'password = "stringray"\n') == ["CS-SEC-007"]           # only the whole word
+
+
 @pytest.mark.parametrize("hidden", ["****", "***", "xxx", "-redacted-", "[REDACTED]", "{password}", "..."])
 def test_password_already_hidden_in_a_url_is_not_a_secret(tmp_path, hidden):
     assert _ids(tmp_path, "a.py", f"DSN = 'postgres://admin:{hidden}@db.internal/app'\n") == []

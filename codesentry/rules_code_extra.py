@@ -15,6 +15,7 @@ CODE_CFG = CODE_EXTS | CONFIG_EXTS
 REQ = r"(?:request|req)\.(?:args|query|GET|POST|form|json|body|params|values|cookies)"
 _SECRET_NAME = r"(?i)(?:token|password|passwd|secret|nonce|csrf|session|otp|api_?key)\w{0,40}\s*[:=]"
 _SECRET_BEFORE = re.compile(_SECRET_NAME)
+_ESCAPED = re.compile(r"(?i)filter_format|escape|encode")  # filter_format("(uid=%s)", [user]), Filter.encodeValue(user)
 # What each framework writes into the JavaScript that it sends to the visitor: every variable whose name
 # starts like this. PUBLIC_ (SvelteKit, Astro) is a common word, so it must be read from "env" or be set
 # as in a .env file.
@@ -64,7 +65,8 @@ CODE_RULES = [
        "Pick and cast the fields you expect (strings) before querying; reject operator objects.", exts=JS),
     _r("CS-INJ-013", "LDAP filter built from variables", "MEDIUM", "CWE-90",
        r"(?i)\(\s*(?:uid|cn|sAMAccountName|userPrincipalName|mail)\s*=\s*[\"']?\s*(?:[\"']\s*\+|%s|\{|\$\{)",
-       "Escape the value with the LDAP library's filter-escape function.", exts=CODE_EXTS, confidence="MEDIUM"),
+       "Escape the value with the LDAP library's filter-escape function.", exts=CODE_EXTS, confidence="MEDIUM",
+       check=lambda m: not _ESCAPED.search(m.string)),
     _r("CS-INJ-014", "XPath query built from variables", "MEDIUM", "CWE-643",
        r"\.(?:xpath|selectNodes|selectSingleNode|evaluate)\s*\(\s*(?:f?(?:\"[^\"\n]*\"|'[^'\n]*')\s*(?:\+|%)|f(?:\"[^\"\n]*\{|'[^'\n]*\{))",
        "Use parameterized XPath or validate the value strictly.", exts=CODE_EXTS, confidence="MEDIUM"),

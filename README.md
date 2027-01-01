@@ -233,6 +233,8 @@ pip install -e ".[dev]"
 pytest
 ```
 
+A new rule goes in one of the `codesentry/rules_*.py` files, and its example in `rules_examples.py`: a line that it must report and the same thing done the right way. A test checks that the first one is reported and that no rule reports the second one; a rule without an example fails.
+
 ## Limitations
 
 CodeSentry is pattern-based: it may produce false positives and cannot replace a full security review or a data-flow SAST tool. Use it as a fast first line of defense.
@@ -285,7 +287,7 @@ Every menu action opens its own screen with a `CODESENTRY > TITLE` header and a 
 
 ## HTML report and copying results
 
-`codesentry . -f html -o report.html` writes a single self-contained page (dark theme, severity filter buttons, nothing loaded from the network; everything from the scanned code is escaped). In the menu, the results screen has `[R]eport HTML` (saves it and offers to open it in the browser) and `[C]opy` (copies the findings that are on screen, so a severity filter limits what is copied). Menu option 5, `Export last report`, offers HTML, JSON or the clipboard.
+`codesentry . -f html -o report.html` writes a single self-contained page (dark theme, severity filter buttons, nothing loaded from the network; everything from the scanned code is escaped). Next to each finding it shows the right way to write that line, in the language of the file. In the menu, the results screen has `[R]eport HTML` (saves it and offers to open it in the browser) and `[C]opy` (copies the findings that are on screen, so a severity filter limits what is copied). Menu option 5, `Export last report`, offers HTML, JSON or the clipboard.
 
 ## Results screen
 

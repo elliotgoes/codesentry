@@ -122,6 +122,9 @@ PASSWORD_HASH = re.compile(r"\$(?:2[abxy]?|5|6|argon2\w*|pbkdf2\S*|scrypt|apr1|1
                            r"|(?:pbkdf2_sha\d+|bcrypt|argon2)\$|\{(?:SSHA|SHA|MD5|bcrypt|CRYPT)\}")
 # Hidden on purpose: "******", "[REDACTED]", "{password}".
 _HIDDEN = re.compile(r"\*{3}.*|[\[<{(]{0,3}[*#xX.\-_ ]{3,}|[\[<{].*[\]>}]|.*(?i:omitted|redacted).*")
+# A state or a type, not a value: http_tokens = "required" (what AWS recommends), password: "string".
+_STATE = re.compile(r"(?i)string|boolean|number|integer|object|required|optional|(?:en|dis)abled|invalid|expired|missing"
+                    r"|unknown|hidden|header|cookie|bearer")
 _ACCENTED_WORD = re.compile(r"[^\W\d_]+[ .]*")  # "contrase\u00f1a"
 
 
@@ -132,12 +135,12 @@ def names_something_else(key: str) -> bool:
 
 
 def _is_something_else(key: str, value: str) -> bool:
-    """Code, a path, a name, a password hash, or text in another language."""
+    """Code, a path, a name, a state, a password hash, or text in another language."""
     if value.endswith(":") or any(c > "\u02ff" and c.isalpha() for c in value):
         return True
     if not value.isascii() and _ACCENTED_WORD.fullmatch(value):
         return True
-    if any(rx.fullmatch(value) for rx in (_DOTTED_NAME, _PATH, _CONSTANT, _HIDDEN)):
+    if any(rx.fullmatch(value) for rx in (_DOTTED_NAME, _PATH, _CONSTANT, _HIDDEN, _STATE)):
         return True
     if _CODE.search(value) or PASSWORD_HASH.match(value):
         return True
