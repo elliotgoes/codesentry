@@ -9,8 +9,7 @@ import subprocess
 import tempfile
 from typing import List, Optional, Tuple
 
-from .scan_engine import Finding, SkippedFile, scan, MAX_FILE_BYTES
-from .rules_db import SEVERITY_ORDER
+from .scan_engine import Finding, SkippedFile, scan, by_importance, MAX_FILE_BYTES
 from .deps_check import check_deps, find_manifests, not_checked_warning, DepsError
 
 _URL = re.compile(
@@ -165,7 +164,7 @@ def scan_repo(link: str, min_severity: str = "LOW", exclude_globs=(),
                     warnings.append(f"dependency check failed: {exc}")
             if unchecked and warnings is not None:
                 warnings.append(not_checked_warning(unchecked))
-        found.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line, x.column))
+        found.sort(key=by_importance)
         for f in found:
             f.file = shown(f.file)
         if skipped is not None:

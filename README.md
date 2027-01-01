@@ -35,8 +35,9 @@ python -m codesentry .
 
 | Option | Description |
 |---|---|
-| `-f, --format` | `text` (default), `json`, `sarif` |
+| `-f, --format` | `text` (default), `json`, `sarif`, `html` |
 | `-s, --min-severity` | Report only `LOW`, `MEDIUM` or `HIGH` and above |
+| `--min-confidence` | Report only what it is at least this sure of: `LOW` (default, everything), `MEDIUM` or `HIGH` |
 | `--fail-on` | Exit code 1 if a finding at/above this level exists (default `HIGH`) |
 | `-e, --exclude` | Glob to skip, repeatable. Matched against the path relative to the scanned folder (`tests/*`, `sub/**`, `**/fixtures/*`) and against the file or folder name (`*.min.js`, `tests`) |
 | `--max-file-size` | Skip files larger than this many bytes (default `1000000`, `0` = no limit). Skipped files are listed on stderr and, in SARIF, under `invocations` |
@@ -45,6 +46,18 @@ python -m codesentry .
 Exit codes: `0` clean, `1` findings at/above `--fail-on`, `2` usage error.
 
 Secrets are masked in every format: only the secret itself is hidden (`password = "****"`), and typed tokens keep their public prefix (`AKIA****`).
+
+### Severity and confidence
+
+Severity says how bad a finding would be. Confidence says how sure it is that the finding matters:
+
+| Confidence | What it means |
+|---|---|
+| `HIGH` | The line itself is the mistake: a key of a known format, a password that mixes letters and digits, a check turned off |
+| `MEDIUM` | It depends on something the line does not show: where the data of an `eval` comes from, or whether a value made only of letters is a password |
+| `LOW` | A place to look at, such as a service listening on `0.0.0.0` |
+
+In tests, examples and documentation the confidence is one level lower. Those findings go further down in the list and are never hidden, because real keys leak there too. To leave out the least certain ones, use `--min-confidence MEDIUM`.
 
 ## Windows executable and menu
 

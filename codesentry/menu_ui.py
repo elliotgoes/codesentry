@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
 from . import __version__
-from .scan_engine import scan, SkippedFile, Finding
-from .rules_db import SEVERITY_ORDER
+from .scan_engine import scan, by_importance, SkippedFile, Finding
 from .history_scan import scan_history, is_git_repo, HistoryError
 from .deps_check import check_deps, find_manifests, DepsError
 from .report_output import as_json, as_text, as_html
@@ -188,7 +187,7 @@ _FILTERS = {"h": "HIGH", "m": "MEDIUM", "l": "LOW"}
 
 
 def _sorted(findings: List[Finding]) -> List[Finding]:
-    return sorted(findings, key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line, x.column))
+    return sorted(findings, key=by_importance)
 
 
 def results_screen(ui: _Ui, findings: List[Finding], skipped: List[SkippedFile],
@@ -214,7 +213,7 @@ def results_screen(ui: _Ui, findings: List[Finding], skipped: List[SkippedFile],
         for i, f in enumerate(shown[page * size:(page + 1) * size], page * size + 1):
             color = SEV_COLOR.get(f.severity, "")
             ui.out(f"\n{DIM}{i:>3}{RESET} {color}[{f.severity}]{RESET} {f.rule_id}  {f.file}:{f.line}")
-            ui.out(f"    {f.name} ({f.cwe})")
+            ui.out(f"    {f.name} ({f.cwe}), confidence: {f.confidence}")
             ui.out(f"    {DIM}> {f.snippet}{RESET}")
             ui.out(f"    fix: {f.fix}")
         if page == pages - 1:

@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional, FrozenSet
 
-SEVERITY_ORDER = {"LOW": 1, "MEDIUM": 2, "HIGH": 3}
+SEVERITY_ORDER = {"LOW": 1, "MEDIUM": 2, "HIGH": 3}  # also the levels of confidence
 
 CODE_EXTS = frozenset({
     ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".kt", ".c", ".cpp", ".cc",
@@ -37,10 +37,17 @@ class Rule:
     # `reveal` keeps that many leading characters when they are a fixed public
     # prefix that only names the token type ("AKIA", "ghp_").
     reveal: int = 0
+    # How sure it is that what the rule sees is a problem. HIGH: the line itself is the mistake (a key
+    # of a known format, a check turned off). MEDIUM: it depends on data the line does not show
+    # (eval, innerHTML). LOW: a place to look at. It says nothing about the damage: that is `severity`.
+    confidence: str = "HIGH"
+    # A test on each match; False means one level of confidence less.
+    sure: Optional[Callable[["re.Match"], bool]] = None
 
 
-def _r(rid, name, sev, cwe, regex, fix, secret=False, exts=None, check=None, reveal=0):
-    return Rule(rid, name, sev, cwe, re.compile(regex), fix, secret, exts, check, reveal)
+def _r(rid, name, sev, cwe, regex, fix, secret=False, exts=None, check=None, reveal=0,
+       confidence="HIGH", sure=None):
+    return Rule(rid, name, sev, cwe, re.compile(regex), fix, secret, exts, check, reveal, confidence, sure)
 
 
 make_rule = _r  # public name for the extra rule packs
@@ -264,6 +271,13 @@ def _url_credentials(m: "re.Match") -> bool:
     return not any(is_placeholder(m.group(g)) for g in ("user", "secret", "host"))
 
 
+def _letters_and_digits(m: "re.Match") -> bool:
+    """On labelled code, about 9 of 10 values with both are real secrets. With only letters, which is
+    how words, labels and names look, it is 3 to 6 of 10."""
+    value = m.group("secret")
+    return any(c.isdigit() for c in value) and any(c.isalpha() for c in value)
+
+
 RULES = [
     # ------------------------------------------------------------ secrets
     _r("CS-SEC-001", "AWS access key", "HIGH", "CWE-798",
@@ -289,64 +303,64 @@ RULES = [
        SECRET_KEY + r"(?:(?P<index>['\"]?\s*\])\s*=|['\"]?\s*[:=])"
        r"\s*(?P<q>['\"])(?P<secret>[^'\"\n]{6,1000})(?P=q)",
        "Read secrets from environment variables or a secret manager.", True,
-       check=_hardcoded_secret),
+       check=_hardcoded_secret, sure=_letters_and_digits),
     _r("CS-SEC-008", "Credentials inside URL", "MEDIUM", "CWE-798",
        # The scheme starts at a boundary and is short: an unanchored "[a-z]...*://"
        # retried at every letter made long lines quadratic.
        r"(?<![a-zA-Z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]{0,30}://"
        r"(?P<user>[^/\s:@]+):(?P<secret>[^/\s:@]+)@(?P<host>[^/\s]+)",
        "Pass credentials separately from the connection string.", True,
-       check=_url_credentials),
+       check=_url_credentials, sure=_letters_and_digits),
     # ------------------------------------------------------------ injection
     _r("CS-INJ-001", "eval/exec call", "HIGH", "CWE-95",
        r"(?<![\w.])(?:eval|exec)\s*\(",
-       "Avoid eval/exec; use safe parsers (e.g. ast.literal_eval, json).", exts=PY | JS | CODE_EXTS),
+       "Avoid eval/exec; use safe parsers (e.g. ast.literal_eval, json).", exts=PY | JS | CODE_EXTS, confidence="MEDIUM"),
     _r("CS-INJ-002", "OS command execution", "HIGH", "CWE-78",
        r"\bos\.(?:system|popen)\s*\(",
-       "Use subprocess with an argument list and no shell.", exts=PY),
+       "Use subprocess with an argument list and no shell.", exts=PY, confidence="MEDIUM"),
     _r("CS-INJ-003", "subprocess with shell=True", "HIGH", "CWE-78",  # codesentry:ignore
        r"shell\s*=\s*True",
-       "Pass arguments as a list and drop shell=True.", exts=PY),  # codesentry:ignore
+       "Pass arguments as a list and drop shell=True.", exts=PY, confidence="MEDIUM"),  # codesentry:ignore
     _r("CS-INJ-004", "Runtime.exec / ProcessBuilder", "MEDIUM", "CWE-78",
        r"\bRuntime\.getRuntime\(\)\.exec\s*\(",
-       "Validate input and avoid building commands from user data.", exts=JAVA),
+       "Validate input and avoid building commands from user data.", exts=JAVA, confidence="MEDIUM"),
     _r("CS-INJ-005", "SQL built by concatenation/formatting", "HIGH", "CWE-89",
        r"(?i)\b(?:select\b[^\n]{0,60}?\bfrom|insert\s+into|update\s+[\w.`\"\[\]]+\s+set|delete\s+from)\b"  # codesentry:ignore
        r"[^\n]{0,80}?(?:\+\s*[A-Za-z_$]|%s|\{\w*\}|\"\s*%|\.format\()",
        "Use parameterized queries / prepared statements.", exts=CODE_EXTS,
-       check=lambda m: "prepare(" not in m.string),
+       check=lambda m: "prepare(" not in m.string, confidence="MEDIUM"),
     _r("CS-INJ-006", "innerHTML / document.write", "MEDIUM", "CWE-79",
        r"\.innerHTML\s*=|document\.write\s*\(",
-       "Use textContent or a sanitizer to prevent XSS.", exts=JS | frozenset({".html"})),
+       "Use textContent or a sanitizer to prevent XSS.", exts=JS | frozenset({".html"}), confidence="MEDIUM"),
     # ------------------------------------------------------------ deserialization
     _r("CS-DES-001", "pickle load", "HIGH", "CWE-502",
        r"\bpickle\.loads?\s*\(",
-       "Never unpickle untrusted data; use JSON or a safe format.", exts=PY),
+       "Never unpickle untrusted data; use JSON or a safe format.", exts=PY, confidence="MEDIUM"),
     _r("CS-DES-002", "yaml.load without SafeLoader", "MEDIUM", "CWE-502",
        r"\byaml\.load\s*\((?![^)]*Safe)",
-       "Use yaml.safe_load.", exts=PY),
+       "Use yaml.safe_load.", exts=PY, confidence="MEDIUM"),
     # ------------------------------------------------------------ crypto / TLS
     _r("CS-CRY-001", "Weak hash (MD5/SHA-1)", "MEDIUM", "CWE-327",
        r"hashlib\.(?:md5|sha1)\b|MessageDigest\.getInstance\(\s*\"(?:MD5|SHA-?1)\"",
-       "Use SHA-256+ (or bcrypt/argon2 for passwords).", exts=PY | JAVA),
+       "Use SHA-256+ (or bcrypt/argon2 for passwords).", exts=PY | JAVA, confidence="MEDIUM"),
     _r("CS-CRY-002", "TLS verification disabled", "HIGH", "CWE-295",
        r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true",
        "Keep certificate verification enabled.", exts=CODE_EXTS,
        check=lambda m: "jwt" not in m.string.lower()),   # jwt.decode(verify=False) is CS-JWT-001
     _r("CS-CRY-003", "Non-crypto RNG for secrets", "LOW", "CWE-338",
        r"(?i)(?:token|password|secret|key)\w{0,40}\s*=.*\brandom\.",  # bounded: linear on long lines
-       "Use the secrets module / a CSPRNG.", exts=PY),
+       "Use the secrets module / a CSPRNG.", exts=PY, confidence="MEDIUM"),
     # ------------------------------------------------------------ memory safety
     _r("CS-MEM-001", "Unsafe C function", "HIGH", "CWE-120",
        r"\b(?:gets|strcpy|sprintf|strcat)\s*\(",
-       "Use bounded versions (fgets, strncpy, snprintf, strncat).", exts=C_LIKE),
+       "Use bounded versions (fgets, strncpy, snprintf, strncat).", exts=C_LIKE, confidence="MEDIUM"),
     # ------------------------------------------------------------ configuration
     _r("CS-CFG-001", "Debug mode enabled", "MEDIUM", "CWE-489",
        r"(?i)\bdebug\s*[:=]\s*(?:true|1)\b",
        "Disable debug in production builds.", exts=CODE_EXTS | CONFIG_EXTS),
     _r("CS-CFG-002", "Binding to 0.0.0.0", "LOW", "CWE-668",
        r"(?<![\d.])0\.0\.0\.0(?!\.?\d|/)",  # not inside 10.0.0.0/8, 0.0.0.01 or the CIDR 0.0.0.0/0
-       "Bind to localhost unless public exposure is intended.", exts=CODE_EXTS | CONFIG_EXTS),
+       "Bind to localhost unless public exposure is intended.", exts=CODE_EXTS | CONFIG_EXTS, confidence="LOW"),
 ]
 
 # Values that are clearly placeholders, not real secrets. How each hint is

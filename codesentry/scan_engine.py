@@ -71,11 +71,17 @@ class Finding:
     # Secret rules only: a hash of the secret, equal only for equal secrets (see _fingerprint). The
     # masked snippets all look the same ('api_key = "****"'). Never part of a report: to_dict drops it.
     fingerprint: str = field(default="", repr=False, compare=False)
+    confidence: str = "HIGH"  # how sure it is that it matters; `severity` is how bad it would be
 
     def to_dict(self):
         data = asdict(self)
         del data["fingerprint"]
         return data
+
+
+def by_importance(f: Finding) -> tuple:
+    """Sort key: the most severe first, and in each severity the most certain."""
+    return -SEVERITY_ORDER[f.severity], -SEVERITY_ORDER[f.confidence], f.file, f.line, f.column
 
 
 class SkippedFile(NamedTuple):
@@ -302,13 +308,37 @@ def _is_comment_line(line: str, ext: str = "") -> bool:
     return s.startswith(_COMMENT_START) or (ext in _DASH_COMMENT_EXTS and s.startswith("--"))
 
 
+# Words of a path that say its code does not run in production. A file such as FooTest.java or
+# TestFoo.java has it in camelCase.
+_TEST_WORDS = frozenset("""
+    test tests testing testdata testutil testutils conftest spec specs e2e fixture fixtures mock mocks cassettes
+    example examples sample samples demo demos doc docs documentation tutorial tutorials md rst markdown mdx
+""".split())
+_TEST_CLASS = re.compile(r"Test[A-Z]\w*\.\w+|\w*[a-z0-9](?:Tests?|TestCase|Spec|Specs|IT)\.\w+")
+
+
+def is_test_or_example(path: str) -> bool:
+    """Tests, examples and documentation. `path` must start at the scanned folder."""
+    name = re.split(r"[\\/]", path)[-1]
+    return (not _TEST_WORDS.isdisjoint(re.split(r"[\\/_.\s-]+", path.lower()))
+            or _TEST_CLASS.fullmatch(name) is not None)
+
+
+def _confidence(rule, match, example: bool) -> str:
+    """The rule's own, one level down for a weak value and one more in a test, example or document."""
+    level = SEVERITY_ORDER[rule.confidence] - (rule.sure is not None and not rule.sure(match)) - example
+    return next(name for name, n in SEVERITY_ORDER.items() if n == max(level, 1))
+
+
 @lru_cache(maxsize=None)
 def _rules_for(ext: str) -> RuleIndex:
     return index_rules([r for r in RULES if r.exts is None or ext in r.exts])
 
 
-def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
+def _scan_lines(lines: List[str], ext: str, path: str, place: str = "") -> List[Finding]:
+    """`place`: the path inside the scanned folder, which says whether this is a test or an example."""
     findings: List[Finding] = []
+    example = is_test_or_example(place)
     for at, rules in lines_to_check(lines, _rules_for(ext)):
         num, line = at + 1, lines[at]
         silenced = _silenced(line)
@@ -328,12 +358,13 @@ def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
             snippet = _hide(line, *match.span(), secrets)[:120] if rule.secret else whole
             findings.append(Finding(rule.id, rule.name, severity, rule.cwe,
                                     path, num, snippet, rule.fix, match.start() + 1,
-                                    _fingerprint(match, lines, num) if rule.secret else ""))
+                                    _fingerprint(match, lines, num) if rule.secret else "",
+                                    _confidence(rule, match, example)))
     return findings
 
 
 def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
-              skipped: Optional[List[SkippedFile]] = None) -> List[Finding]:
+              skipped: Optional[List[SkippedFile]] = None, place: str = "") -> List[Finding]:
     """Scan one file. Files over `max_file_bytes` (0 or None: no limit) and
     unreadable files are not scanned, and are appended to `skipped` if given.
     A file without extension is scanned only if it is text: programs have none either."""
@@ -354,7 +385,7 @@ def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
             skipped.append(SkippedFile(path, f"could not be read ({exc.strerror or exc})"))
         return []
 
-    return _scan_lines(lines, file_kind(path), path)
+    return _scan_lines(lines, file_kind(path), path, place)
 
 
 def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
@@ -365,8 +396,12 @@ def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
     exclude_globs = list(exclude_globs)
     results: List[Finding] = []
     for p in paths:
+        # A relative path counts as it was typed: `codesentry tests/` scans tests. An absolute one only
+        # from the scanned folder on: the folders above it say nothing about the code.
+        above = (p if os.path.isdir(p) else os.path.dirname(p)) if os.path.isabs(p) else ""
         for f in iter_files(p, exclude_globs, use_ignore_file):
-            results += [x for x in scan_file(f, max_file_bytes, skipped)
+            place = os.path.relpath(f, above) if above else f
+            results += [x for x in scan_file(f, max_file_bytes, skipped, place)
                         if SEVERITY_ORDER[x.severity] >= threshold]
-    results.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line, x.column))
+    results.sort(key=by_importance)
     return results

@@ -18,7 +18,7 @@ def as_text(findings: List[Finding]) -> str:
     out = []
     for f in findings:
         out.append(f"[{f.severity}] {f.rule_id} {f.file}:{f.line}")
-        out.append(f"    {f.name} ({f.cwe})")
+        out.append(f"    {f.name} ({f.cwe}), confidence: {f.confidence}")
         out.append(f"    > {f.snippet}")
         out.append(f"    fix: {f.fix}")
     counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITY_ORDER}
@@ -37,12 +37,13 @@ def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFil
         "name": r.name,
         "shortDescription": {"text": r.name},
         "help": {"text": r.fix},
-        "properties": {"tags": [r.cwe]},
+        "properties": {"tags": [r.cwe], "precision": r.confidence.lower()},
     } for r in RULES]
     results = [{
         "ruleId": f.rule_id,
         "level": _SARIF_LEVEL[f.severity],
         "message": {"text": f"{f.name}. {f.fix}"},
+        "properties": {"confidence": f.confidence},
         "locations": [{"physicalLocation": {
             "artifactLocation": {"uri": f.file.replace("\\", "/")},
             "region": {"startLine": f.line, "startColumn": f.column},
@@ -121,7 +122,8 @@ def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile
             f'<article class="f {esc(f.severity)}" data-sev="{esc(f.severity)}">'
             f'<div class="top"><span class="sev">[{esc(f.severity)}]</span> {esc(f.rule_id)} &nbsp; '
             f'{esc(f.file)}:{f.line}</div>'
-            f'<div class="name">{esc(f.name)} <span class="top">({esc(f.cwe)})</span></div>'
+            f'<div class="name">{esc(f.name)} <span class="top">({esc(f.cwe)}), '
+            f'confidence: {esc(f.confidence)}</span></div>'
             f'<pre>{esc(f.snippet)}</pre>'
             f'<div class="fix">fix: {esc(f.fix)}</div></article>')
     body = "\n".join(cards) if cards else '<p class="ok">No issues found.</p>'

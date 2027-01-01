@@ -7,7 +7,7 @@ import re
 import subprocess
 from typing import Iterable, List, Optional, Set, Tuple
 
-from .scan_engine import Finding, _scan_lines, _excluder, file_kind, read_ignore_file
+from .scan_engine import Finding, _scan_lines, _excluder, by_importance, file_kind, read_ignore_file
 from .rules_db import SEVERITY_ORDER
 
 MAX_COMMITS = 5000
@@ -77,7 +77,7 @@ def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str =
 
     def flush() -> None:
         if file and lines:
-            for f in _scan_lines(lines, file_kind(file), file):
+            for f in _scan_lines(lines, file_kind(file), file, file):
                 if not f.rule_id.startswith("CS-SEC") or SEVERITY_ORDER[f.severity] < threshold:
                     continue
                 # No fingerprint: the diff has the BEGIN line of a private key but not the whole key.
@@ -113,5 +113,5 @@ def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str =
                 lines.append(raw[1:]); numbers.append(num)
             num += 1
     flush()
-    found.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line))
+    found.sort(key=by_importance)
     return found

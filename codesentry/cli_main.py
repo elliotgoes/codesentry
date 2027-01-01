@@ -6,7 +6,7 @@ import sys
 import argparse
 
 from . import __version__
-from .scan_engine import scan, MAX_FILE_BYTES
+from .scan_engine import scan, by_importance, MAX_FILE_BYTES
 from .report_output import as_text, as_json, as_sarif, as_html
 from .rules_db import SEVERITY_ORDER
 from .deps_check import check_deps, find_manifests, not_checked_warning, DepsError
@@ -31,6 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="output format (default: text)")
     p.add_argument("-s", "--min-severity", choices=list(SEVERITY_ORDER), default="LOW",
                    type=str.upper, help="only report findings at or above this level")
+    p.add_argument("--min-confidence", choices=list(SEVERITY_ORDER), default="LOW", type=str.upper,
+                   help="only report findings it is at least this sure of; tests, examples and "
+                        "documentation are one level lower (default: LOW, everything)")
     p.add_argument("--fail-on", choices=list(SEVERITY_ORDER), default="HIGH", type=str.upper,
                    help="exit with code 1 if a finding at or above this level exists (default: HIGH)")
     p.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB",
@@ -136,7 +139,8 @@ def main(argv=None) -> int:
         except SiteError as exc:
             print(f"codesentry: {exc}", file=sys.stderr)
             return 2
-    findings.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line, x.column))
+    findings = sorted((f for f in findings if SEVERITY_ORDER[f.confidence] >= SEVERITY_ORDER[args.min_confidence]),
+                      key=by_importance)
     for w in warnings:
         print(f"codesentry: {w}", file=sys.stderr)
     for s in skipped:
