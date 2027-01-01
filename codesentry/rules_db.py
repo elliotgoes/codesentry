@@ -267,7 +267,8 @@ def _url_credentials(m: "re.Match") -> bool:
 RULES = [
     # ------------------------------------------------------------ secrets
     _r("CS-SEC-001", "AWS access key", "HIGH", "CWE-798",
-       r"\b(?P<secret>AKIA[0-9A-Z]{16})\b",
+       # ASIA opens a temporary key. The word Asia opens names too (ASIAPACIFICSOUTHEAST), so it needs a digit.
+       r"\b(?P<secret>AKIA[0-9A-Z]{16}|ASIA(?=[A-Z]*[0-9])[0-9A-Z]{16})\b",
        "Revoke the key and load credentials from environment/secret manager.", True, reveal=4),
     _r("CS-SEC-002", "Private key committed", "HIGH", "CWE-798",
        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----",
@@ -276,7 +277,7 @@ RULES = [
        r"\b(?P<secret>gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})\b",
        "Revoke the token on GitHub and use CI secrets instead.", True, reveal=4),
     _r("CS-SEC-004", "Slack token", "HIGH", "CWE-798",
-       r"\b(?P<secret>xox[baprs]-[A-Za-z0-9-]{10,})\b",
+       r"\b(?P<secret>(?:xoxe\.)?xox[a-eoprs]-[A-Za-z0-9-]{10,})\b",
        "Revoke the token and store it in a secret manager.", True, reveal=4),
     _r("CS-SEC-005", "Google API key", "HIGH", "CWE-798",
        r"\b(?P<secret>AIza[0-9A-Za-z_\-]{35})\b",
@@ -356,7 +357,8 @@ PLACEHOLDER_HINTS = ("changeme", "your_", "your-", "example", "xxxx", "<", "${",
 
 # Extra rule packs. They import make_rule from this module, so they are loaded last.
 from .rules_secrets_extra import SECRET_RULES  # noqa: E402
+from .rules_tokens import TOKEN_RULES  # noqa: E402
 from .rules_code_extra import CODE_RULES  # noqa: E402
 from .rules_infra_extra import INFRA_RULES  # noqa: E402
 
-RULES = RULES + SECRET_RULES + CODE_RULES + INFRA_RULES
+RULES = RULES + SECRET_RULES + TOKEN_RULES + CODE_RULES + INFRA_RULES

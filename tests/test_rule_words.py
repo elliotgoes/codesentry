@@ -15,7 +15,10 @@ from codesentry.rules_db import RULES
     (r"os\.system\s*\(", {"os.system"}),
     (r"\bAKIA[0-9A-Z]{16}\b", {"akia"}),
     (r"(?i)api[_-]?key", {"apikey", "api_key", "api-key"}),
-    (r"gh[po]_\w+|github_pat_\w+", {"hp_", "ho_", "ithub_pat_"}),   # the parser takes the common "g" out
+    (r"gh[po]_\w+|github_pat_\w+", {"ghp_", "gho_", "github_pat_"}),
+    (r"sbp_\d+|sb_secret_\d+", {"sbp_", "sb_secret_"}),             # the parser takes the common "sb" out
+    (r"ab(?:c\d|(?:de\d){2})\w", {"abc", "abde"}),
+    (r"ab(?:c\d)?e", {"ab"}),                                       # what may be missing promises nothing
     (r"(?:password|pass)\w*", {"pass"}),                            # "pass" covers "password"
     (r"(?:foo|bar)baz", {"foobaz", "barbaz"}),
     (r"(ab)?cd", {"cd"}),
@@ -45,7 +48,7 @@ def test_fold_agrees_with_ignorecase():
 def _everywhere(ext):
     """The same rules, all of them on every line."""
     rules = [r for r in RULES if r.exts is None or ext in r.exts]
-    return rule_words.RuleIndex(rules, (), frozenset(range(len(rules))))
+    return rule_words.RuleIndex(rules, None, {}, frozenset(range(len(rules))))
 
 
 @pytest.mark.parametrize("ext", [".py", ".js", ".php", ".java", ".c", ".yml", ".env", ".html"])
@@ -62,12 +65,24 @@ def test_same_findings_as_running_every_rule_on_every_line(ext, monkeypatch):
     assert len(quick) > 50      # the sample is not empty
 
 
+def test_words_that_start_or_overlap_inside_others():
+    class R:
+        def __init__(self, regex):
+            self.pattern = re.compile(regex)
+    rules = [R("api-"), R("api-key"), R("key="), R("ey=a"), R("zz")]
+    index = index_rules(rules)
+    lines = ["API-key=abc\n", "api-docs\n", "monkey=1\n", "ap\n", "i-key\n", "pizza\n", "key=a"]
+    assert [(n, [rules.index(r) for r in rs]) for n, rs in lines_to_check(lines, index)] == [
+        (0, [0, 1, 2, 3]), (1, [0]), (2, [2]), (5, [4]), (6, [2, 3])]
+
+
 def test_no_rule_has_to_run_on_every_line():
     assert [RULES[i].id for i in index_rules(RULES).always] == []
 
 
 def test_without_the_regex_parser_every_rule_runs_everywhere(monkeypatch):
     monkeypatch.setattr(rule_words, "_parser", None)
+    monkeypatch.setattr(rule_words, "required_words", required_words.__wrapped__)   # nothing remembered
     index = index_rules(RULES)
     assert len(index.always) == len(RULES) and not index.words
     assert [n for n, rules in lines_to_check(["a\n", "b\n"], index) if len(rules) == len(RULES)] == [0, 1]

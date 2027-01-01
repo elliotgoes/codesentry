@@ -6,6 +6,7 @@ import pytest
 
 from codesentry.scan_engine import scan_file
 from codesentry.rules_db import RULES
+from codesentry.rules_tokens import TOKEN_RULES
 
 A = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"  # invented filler, 32 chars
 HEX32 = "0123456789abcdef" * 2
@@ -146,6 +147,7 @@ def test_every_new_rule_has_a_test_case():
     tested = {c[0] for c in CASES}
     new = {r.id for r in RULES} - {
         r.id for r in RULES if r.id.startswith("CS-") and r.id in _ORIGINAL_IDS}
+    new -= {r.id for r in TOKEN_RULES}  # one or more examples for each in test_tokens.py
     assert new <= tested, f"rules without a test: {sorted(new - tested)}"
 
 

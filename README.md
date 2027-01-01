@@ -114,11 +114,11 @@ A local `.env` that git ignores is scanned as well. If you don't want that on yo
 
 ## Rules
 
-CodeSentry ships 124 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
+CodeSentry ships 190 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
 
 | Area | Rule IDs | What it catches |
 |---|---|---|
-| Secrets | CS-SEC-001..025 | AWS, GitHub, GitLab, Slack, npm, Stripe, SendGrid, Telegram, Google, Azure, AI-provider keys; private/PGP keys; JWTs; hardcoded passwords, with or without quotes, also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs, Basic headers and `.netrc`; ASP.NET machineKey |
+| Secrets | CS-SEC-001..091 | keys of about 90 services, known by their own format whatever the variable is called: AWS, GitHub, GitLab, Slack, npm, PyPI, Docker Hub, Stripe, Mercado Pago, Google, Azure, Grafana, Vault, Supabase, OpenAI and other AI services; private/PGP keys; JWTs; hardcoded passwords, with or without quotes, also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs, Basic headers and `.netrc`; ASP.NET machineKey |
 | Injection | CS-INJ-001..016 | `eval`/`exec`, OS commands, SQL/NoSQL/LDAP/XPath built from variables, SSTI, PHP command calls, LLM output executed as code |
 | Files and requests | CS-PTH, CS-LFI, CS-SSR, CS-RED, CS-UPL | path traversal, file inclusion, SSRF, open redirects, unsafe uploads |
 | XSS and DOM | CS-XSS-001..005 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners |
