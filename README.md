@@ -40,6 +40,8 @@ python -m codesentry .
 | `--min-confidence` | Report only what it is at least this sure of: `LOW` (default, everything), `MEDIUM` or `HIGH` |
 | `--fail-on` | Exit code 1 if a finding at/above this level exists (default `HIGH`) |
 | `-e, --exclude` | Glob to skip, repeatable. Matched against the path relative to the scanned folder (`tests/*`, `sub/**`, `**/fixtures/*`) and against the file or folder name (`*.min.js`, `tests`) |
+| `--staged` | Report only what the staged changes add, for a git hook |
+| `--diff REF` | Report only what was added since this branch, tag or commit, e.g. `origin/main` |
 | `--write-baseline` | Accept every finding of this run and write them to this file |
 | `--baseline` | Leave out the findings accepted in this file, and report only the new ones |
 | `--max-file-size` | Skip files larger than this many bytes (default `1000000`, `0` = no limit). Skipped files are listed on stderr and, in SARIF, under `invocations` |
@@ -118,6 +120,32 @@ token = "..."
 
 `codesentry:ignore` can sit at the end of the line or, as here, alone on the line before (`nosec` only at the end). The report counts what comments silence, and how many of them give no reason.
 
+## Only what changed
+
+```bash
+codesentry --staged              # what the next commit adds
+codesentry --diff origin/main    # what this branch adds, with what is not committed yet
+```
+
+Both versions of each changed file are scanned, and what the old one already had is left out, also when the code only moved to another line or file. So an old project can refuse new problems from the first day.
+
+To check every commit with [pre-commit](https://pre-commit.com):
+
+```yaml
+repos:
+  - repo: https://github.com/Acebmoon/codesentry
+    rev: v0.9.0
+    hooks:
+      - id: codesentry          # or codesentry-all, which scans the whole repository
+```
+
+Without pre-commit, save this as `.git/hooks/pre-commit` and make it executable:
+
+```bash
+#!/bin/sh
+exec codesentry --staged
+```
+
 ## Starting in an existing project
 
 The first scan of an old project can bring hundreds of findings. Accept the ones that are there today and, from then on, see only the new ones:
@@ -172,8 +200,29 @@ CodeSentry ships 190 rules. Every finding shows its rule ID, CWE and a fix sugge
 
 ```yaml
 - uses: actions/checkout@v4
-- run: pip install git+https://github.com/Acebmoon/codesentry.git
-- run: codesentry . --fail-on HIGH
+  with:
+    fetch-depth: 0              # the whole history, which only-changed needs
+- uses: Acebmoon/codesentry@v0.9.0
+  with:
+    only-changed: true          # in a pull request, report only what it adds
+    args: |                     # more options, one per line
+      --fail-on=MEDIUM
+```
+
+All three inputs are optional. The other one is `paths`: files and folders to scan, one per line (default: everything). The action runs on the Python that the runner already has and sends nothing anywhere.
+
+To see the findings in the Security tab of the repository, give the job `permissions: security-events: write` and upload the report:
+
+```yaml
+- uses: Acebmoon/codesentry@v0.9.0
+  with:
+    args: |
+      --format=sarif
+      --output=codesentry.sarif
+- uses: github/codeql-action/upload-sarif@v4
+  if: always()                  # also when there are findings, which end the step above with an error
+  with:
+    sarif_file: codesentry.sarif
 ```
 
 ## Development
@@ -227,7 +276,7 @@ Only package names and versions are sent, and only when you use `--deps` (the me
 
 ## Git history
 
-`--history` looks for secrets in the git history of a local repository: ones that were committed once and removed later are still in old commits. Each one is reported at the commit that added it, and needs to be revoked or rotated (deleting the line isn't enough). Secrets still present in the current files are left to the normal scan. `--exclude` and `.codesentryignore` apply. The menu asks when the folder is a git repository. The folder's own git config cannot make `git log` run a signature program (`log.showSignature` is switched off).
+`--history` looks for secrets in the git history of a local repository: ones that were committed once and removed later are still in old commits. Each one is reported at the commit that added it, and needs to be revoked or rotated (deleting the line isn't enough). Secrets still present in the current files are left to the normal scan. `--exclude` and `.codesentryignore` apply. The menu asks when the folder is a git repository. A folder that came from someone else can bring its own git settings, and some of them name a program to run: CodeSentry switches those off (signature checks, file monitors, filters and the download of missing objects).
 
 ## Menu screens and mouse
 

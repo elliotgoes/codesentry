@@ -5,12 +5,13 @@ import json
 import os
 import re
 from collections import Counter
-from typing import Iterable, List, NamedTuple, Tuple
+from typing import Callable, Iterable, List, NamedTuple, Tuple, TypeVar
 
 from .scan_engine import Finding, run_salt
 
 _COMMIT = re.compile(r" \(commit [0-9a-f]+\)$")
 _FIELDS = ("rule", "file", "snippet", "secret_hash")
+_T = TypeVar("_T")
 
 
 class BaselineError(Exception):
@@ -42,6 +43,18 @@ def _keyed(path: str, findings: Iterable[Finding]) -> List[Tuple[Finding, Tuple[
     folder, name = os.path.split(os.path.realpath(path))
     keyed = [(f, _key(f, folder)) for f in findings]
     return [(f, key) for f, key in keyed if key[1] != name]
+
+
+def not_in(known: Counter, items: Iterable[_T], key: Callable[[_T], tuple]) -> List[_T]:
+    """The items that are not in `known`, from which the others are taken out. If something was there
+    twice and now shows up three times, the last one is new."""
+    new = []
+    for item in items:
+        if known[key(item)] > 0:
+            known[key(item)] -= 1
+        else:
+            new.append(item)
+    return new
 
 
 def read_baseline(path: str) -> Tuple[bytes, Counter]:
@@ -77,13 +90,7 @@ def write_baseline(path: str, findings: List[Finding]) -> None:
 
 
 def compare(path: str, findings: List[Finding]) -> Compared:
-    """If a finding was accepted twice and now shows up three times, the last one is new."""
     left = read_baseline(path)[1]
-    new, accepted = [], 0
-    for f, key in _keyed(path, findings):
-        if left[key] > 0:
-            left[key] -= 1
-            accepted += 1
-        else:
-            new.append(f)
-    return Compared(new, accepted, sum(left.values()))
+    keyed = _keyed(path, findings)
+    new = not_in(left, keyed, lambda pair: pair[1])
+    return Compared([f for f, _ in new], len(keyed) - len(new), sum(left.values()))

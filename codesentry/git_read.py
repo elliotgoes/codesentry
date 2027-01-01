@@ -24,9 +24,9 @@ def run_git(folder: str, *args: str, stdin: bytes = b"") -> bytes:
     don't convert files either: `git diff` and `git status` run the filters of .gitattributes."""
     env = {**os.environ, "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0",
            "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
-    for name in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):     # in a hook they can be relative to this folder
-        if env.get(name):
-            env[name] = os.path.abspath(env[name])
+    if env.get("GIT_DIR"):      # git sets it in the hooks of a linked worktree, which run in its root
+        env["GIT_DIR"] = os.path.abspath(env["GIT_DIR"])
+        env["GIT_WORK_TREE"] = os.path.abspath(env.get("GIT_WORK_TREE") or ".")
     try:
         out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", *args],
                              cwd=folder, env=env, input=stdin, capture_output=True, timeout=TIMEOUT)

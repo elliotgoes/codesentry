@@ -34,7 +34,7 @@ def _git_log(path: str) -> str:
     return out.decode("utf-8", errors="replace")
 
 
-def _is_excluded(excluded, root: str, file: str) -> bool:
+def is_excluded(excluded, root: str, file: str) -> bool:
     """The file itself or any folder above it matches an exclude pattern (e.g. `tests`)."""
     parts = file.split("/")
     return any(excluded(os.path.join(root, *parts[:i])) for i in range(1, len(parts) + 1))
@@ -60,7 +60,7 @@ def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str =
     skip: Dict[str, bool] = {}
     for commit, file, start, added in read_patch(_git_log(root)):
         if file not in skip:
-            skip[file] = bool(set(file.split("/")) & _SKIP_DIRS) or _is_excluded(excluded, root, file)
+            skip[file] = bool(set(file.split("/")) & _SKIP_DIRS) or is_excluded(excluded, root, file)
         if skip[file]:
             continue
         # One hunk at a time: a private key does not go on in the next one.

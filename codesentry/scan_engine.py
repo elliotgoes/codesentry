@@ -437,17 +437,18 @@ def _scan_lines(lines: List[str], ext: str, path: str, place: str = "",
 
 def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
               skipped: Optional[List[SkippedFile]] = None, place: str = "",
-              ignored: Optional[List[Ignored]] = None) -> List[Finding]:
+              ignored: Optional[List[Ignored]] = None, data: Optional[bytes] = None) -> List[Finding]:
     """Scan one file. Files over `max_file_bytes` (0 or None: no limit) and
     unreadable files are not scanned, and are appended to `skipped` if given.
-    A file without extension is scanned only if it is text: programs have none either."""
+    A file without extension is scanned only if it is text: programs have none either.
+    `data`: what the file holds, when it is not the version on disk."""
     try:
-        with open(path, "rb") as fh:
+        with open(path, "rb") if data is None else io.BufferedReader(io.BytesIO(data)) as fh:
             head = fh.peek()
             utf16 = head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))  # SQL Server and PowerShell
             if b"\0" in head and not utf16 and file_kind(path) == "":
                 return []
-            size = os.path.getsize(path)
+            size = os.path.getsize(path) if data is None else len(data)
             if max_file_bytes and size > max_file_bytes:
                 if skipped is not None:
                     skipped.append(SkippedFile(path, f"larger than {max_file_bytes} bytes ({size} bytes)"))
@@ -461,6 +462,15 @@ def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
     return _scan_lines(lines, file_kind(path), path, place, ignored)
 
 
+def place_of(file: str, scanned: str) -> str:
+    """The part of a path that says whether it is a test or an example. A relative path counts as it was
+    typed: `codesentry tests/` scans tests. An absolute one only from the scanned folder on: the folders
+    above it say nothing about the code."""
+    if not os.path.isabs(scanned):
+        return file
+    return os.path.relpath(file, scanned if os.path.isdir(scanned) else os.path.dirname(scanned))
+
+
 def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
          min_severity: str = "LOW", max_file_bytes: Optional[int] = MAX_FILE_BYTES,
          skipped: Optional[List[SkippedFile]] = None,
@@ -471,12 +481,8 @@ def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
     results: List[Finding] = []
     silenced: List[Ignored] = []
     for p in paths:
-        # A relative path counts as it was typed: `codesentry tests/` scans tests. An absolute one only
-        # from the scanned folder on: the folders above it say nothing about the code.
-        above = (p if os.path.isdir(p) else os.path.dirname(p)) if os.path.isabs(p) else ""
         for f in iter_files(p, exclude_globs, use_ignore_file):
-            place = os.path.relpath(f, above) if above else f
-            results += [x for x in scan_file(f, max_file_bytes, skipped, place, silenced)
+            results += [x for x in scan_file(f, max_file_bytes, skipped, place_of(f, p), silenced)
                         if SEVERITY_ORDER[x.severity] >= threshold]
     if ignored is not None:
         ignored += [x for x in silenced if SEVERITY_ORDER[x.finding.severity] >= threshold]

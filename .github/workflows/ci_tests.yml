@@ -20,3 +20,17 @@ jobs:
       - run: pytest
       - name: Self-scan
         run: python -m codesentry .
+
+  action:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./
+        with:
+          only-changed: true

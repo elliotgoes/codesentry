@@ -1,0 +1,31 @@
+name: CodeSentry
+description: Finds hardcoded secrets and common vulnerabilities. No dependencies, and nothing leaves the runner.
+branding:
+  icon: shield
+  color: red
+inputs:
+  paths:
+    description: Files and folders to scan, one per line.
+    default: .
+  only-changed:
+    description: In a pull request, report only what it adds. Needs fetch-depth 0 in actions/checkout.
+    default: "false"
+  args:
+    description: More options, one per line, e.g. --fail-on=MEDIUM or --baseline=.codesentry-baseline
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        ONLY_CHANGED: ${{ inputs.only-changed }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        options=()
+        while IFS= read -r line; do [ -z "$line" ] || options+=("$line"); done <<< "$ARGS"
+        if [ "$ONLY_CHANGED" = true ] && [ -n "$GITHUB_BASE_REF" ]; then options+=("--diff=origin/$GITHUB_BASE_REF"); fi
+        options+=(--)
+        while IFS= read -r line; do [ -z "$line" ] || options+=("$line"); done <<< "$PATHS"
+        # As a script and not with -m, which would import Python files from the scanned folder first.
+        "$(command -v python3 || command -v python)" "$GITHUB_ACTION_PATH/exe_entry.py" "${options[@]}"

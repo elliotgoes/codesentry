@@ -12,6 +12,7 @@ from .report_output import as_text, as_json, as_sarif, as_html, ignored_summary
 from .rules_db import SEVERITY_ORDER
 from .deps_check import check_deps, find_manifests, not_checked_warning, DepsError
 from .history_scan import scan_history, is_git_repo, HistoryError
+from .changed_scan import scan_changed, ChangesError
 from .repo_fetch import is_repo_url, scan_repo, RepoError
 from .site_scan import scan_site, SiteError
 
@@ -40,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB",
                    help="glob to skip (repeatable), relative to the scanned folder or a "
                         "file/folder name; '**' crosses folders, e.g. --exclude 'tests/*'")
+    changed = p.add_mutually_exclusive_group()
+    changed.add_argument("--staged", action="store_true",
+                         help="only report what the staged changes add, for a pre-commit hook")
+    changed.add_argument("--diff", metavar="REF",
+                         help="only report what was added since this branch, tag or commit, e.g. origin/main")
     known = p.add_mutually_exclusive_group()
     known.add_argument("--baseline", metavar="FILE",
                        help="leave out the findings accepted in this file and report only the new ones")
@@ -89,6 +95,9 @@ def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    only_changed = args.staged or args.diff is not None
+    if only_changed and not args.paths:
+        args.paths = ["."]
     if not args.paths and not args.site:
         if sys.stdin.isatty():
             from .menu_ui import start
@@ -106,6 +115,9 @@ def main(argv=None) -> int:
     if missing:
         print(f"Path not found: {', '.join(missing)}", file=sys.stderr)
         return 2
+    if only_changed and (links or args.site or args.history or args.deps or args.write_baseline):
+        parser.error("--staged and --diff only work on the files of a git repository on this computer, and "
+                     "without --history, --deps and --write-baseline")
     for target in filter(None, (args.output, args.write_baseline)):  # checked before the scan, which can take a while
         if os.path.isdir(target):
             return _output_error(target, "it is a folder")
@@ -121,8 +133,19 @@ def main(argv=None) -> int:
             return 2
 
     skipped, ignored = [], []
-    findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped, ignored=ignored) if local else []
-    warnings = []
+    findings, warnings, notes = [], [], []
+    if only_changed:
+        scanned: list = []
+        for p in local:
+            try:
+                findings += scan_changed(p, args.diff, args.exclude, args.min_severity, args.max_file_size,
+                                         skipped, ignored, scanned)
+            except ChangesError as exc:
+                print(f"codesentry: {exc}", file=sys.stderr)
+                return 2
+        notes.append(f"Changed files scanned: {len(scanned)}")
+    elif local:
+        findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped, ignored=ignored)
     if args.deps and local:
         unchecked: list = []
         try:
@@ -157,7 +180,8 @@ def main(argv=None) -> int:
     sure = SEVERITY_ORDER[args.min_confidence]
     findings = sorted((f for f in findings if SEVERITY_ORDER[f.confidence] >= sure), key=by_importance)
     ignored = [i for i in ignored if SEVERITY_ORDER[i.finding.confidence] >= sure]
-    notes = [ignored_summary(ignored)] if ignored else []
+    if ignored:
+        notes.append(ignored_summary(ignored))
     if baseline:
         try:
             if args.write_baseline:
@@ -167,7 +191,7 @@ def main(argv=None) -> int:
             print(f"codesentry: {exc}", file=sys.stderr)
             return 2
         notes.append(f"Accepted in {baseline}: {accepted}")
-        if gone:
+        if gone and not only_changed:
             warnings.append(f"{gone} of the findings accepted in {baseline} did not come up now. If they were "
                             "fixed, write it again: until then they stay accepted if they come back")
     for w in warnings:
