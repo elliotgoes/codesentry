@@ -45,6 +45,7 @@ python -m codesentry .
 | `--write-baseline` | Accept every finding of this run and write them to this file |
 | `--baseline` | Leave out the findings accepted in this file, and report only the new ones |
 | `--max-file-size` | Skip files larger than this many bytes (default `1000000`, `0` = no limit). Skipped files are listed on stderr and, in SARIF, under `invocations` |
+| `-j, --jobs` | Processes that share a big scan (default: one per CPU, at most 8) |
 | `-o, --output` | Write the report to a file |
 
 Exit codes: `0` clean, `1` findings at/above `--fail-on`, `2` usage error.

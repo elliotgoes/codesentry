@@ -6,11 +6,13 @@ import io
 import os
 import re
 import hmac
+import signal
 import fnmatch
 from bisect import bisect_left
 from dataclasses import dataclass, asdict, field
 from datetime import date
 from functools import lru_cache
+from itertools import repeat
 from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
 
 from .rule_words import RuleIndex, index_rules, lines_to_check
@@ -471,20 +473,85 @@ def place_of(file: str, scanned: str) -> str:
     return os.path.relpath(file, scanned if os.path.isdir(scanned) else os.path.dirname(scanned))
 
 
+# ------------------------------------------------------------ several processes
+# One process reads about 8 MB per second, and starting the others takes up to half a second on Windows.
+_WORTH_SPLITTING = 8_000_000        # bytes of code
+_GROUP = 1_000_000                  # bytes of each task, so that no process runs out of work before the end
+_MAX_JOBS = 8                       # a container can show many more CPUs than it lets you use
+
+
+def _cpus() -> int:
+    try:
+        return min(len(os.sched_getaffinity(0)), _MAX_JOBS)
+    except AttributeError:          # macOS and Windows
+        return min(os.cpu_count() or 1, _MAX_JOBS)
+
+
+def _start_worker(salt: bytes) -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)        # Ctrl+C also reaches it: the main process answers
+    use_salt(salt)
+
+
+def _scan_group(files: List[Tuple[str, str]], max_file_bytes: Optional[int]) -> tuple:
+    """(findings, skipped files, ignored findings) of a list of (file, its place)."""
+    found: List[Finding] = []
+    skipped: List[SkippedFile] = []
+    ignored: List[Ignored] = []
+    for path, place in files:
+        found += scan_file(path, max_file_bytes, skipped, place, ignored)
+    return found, skipped, ignored
+
+
+def _groups(files: List[Tuple[str, str]], max_file_bytes: Optional[int]) -> List[List[Tuple[str, str]]]:
+    """The files in groups of about _GROUP bytes, or in only one if there is little to read."""
+    groups: List[List[Tuple[str, str]]] = [[]]
+    total = size = 0
+    for file in files:
+        try:
+            this = os.path.getsize(file[0])
+        except OSError:
+            this = 0
+        if max_file_bytes and this > max_file_bytes:        # it will be skipped
+            this = 0
+        if size and size + this > _GROUP:
+            groups.append([])
+            size = 0
+        groups[-1].append(file)
+        size += this
+        total += this
+    return groups if total >= _WORTH_SPLITTING else [files]
+
+
+def _scan_all(files: List[Tuple[str, str]], max_file_bytes: Optional[int], jobs: int) -> List[tuple]:
+    groups = _groups(files, max_file_bytes) if jobs > 1 else [files]
+    if len(groups) > 1:
+        from concurrent.futures import BrokenExecutor       # not at the top: most scans are small
+        try:
+            from concurrent.futures import ProcessPoolExecutor
+            with ProcessPoolExecutor(min(jobs, len(groups)), initializer=_start_worker, initargs=(_RUN_SALT,)) as pool:
+                return list(pool.map(_scan_group, groups, repeat(max_file_bytes)))
+        except (BrokenExecutor, ImportError, NotImplementedError, OSError):
+            pass    # the system allows no more processes, or stopped one of them: do it all in this one
+    return [_scan_group(files, max_file_bytes)]
+
+
 def scan(paths: Iterable[str], exclude_globs: Iterable[str] = (),
          min_severity: str = "LOW", max_file_bytes: Optional[int] = MAX_FILE_BYTES,
          skipped: Optional[List[SkippedFile]] = None,
-         use_ignore_file: bool = True, ignored: Optional[List[Ignored]] = None) -> List[Finding]:
-    """Files that were not scanned go to `skipped`, and findings that a comment silences to `ignored`."""
+         use_ignore_file: bool = True, ignored: Optional[List[Ignored]] = None,
+         jobs: Optional[int] = 1) -> List[Finding]:
+    """Files that were not scanned go to `skipped`, and findings that a comment silences to `ignored`.
+    `jobs`: processes for a big scan, None for one per CPU. With more than one, a script of yours that
+    calls this needs its `if __name__ == "__main__":`, as with any use of multiprocessing."""
     threshold = SEVERITY_ORDER[min_severity]
     exclude_globs = list(exclude_globs)
+    files = [(f, place_of(f, p)) for p in paths for f in iter_files(p, exclude_globs, use_ignore_file)]
     results: List[Finding] = []
-    silenced: List[Ignored] = []
-    for p in paths:
-        for f in iter_files(p, exclude_globs, use_ignore_file):
-            results += [x for x in scan_file(f, max_file_bytes, skipped, place_of(f, p), silenced)
-                        if SEVERITY_ORDER[x.severity] >= threshold]
-    if ignored is not None:
-        ignored += [x for x in silenced if SEVERITY_ORDER[x.finding.severity] >= threshold]
+    for found, not_scanned, silenced in _scan_all(files, max_file_bytes, _cpus() if jobs is None else jobs):
+        results += [f for f in found if SEVERITY_ORDER[f.severity] >= threshold]
+        if skipped is not None:
+            skipped += not_scanned
+        if ignored is not None:
+            ignored += [i for i in silenced if SEVERITY_ORDER[i.finding.severity] >= threshold]
     results.sort(key=by_importance)
     return results

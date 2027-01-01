@@ -24,6 +24,13 @@ def _file_size(text: str) -> int:
     return value
 
 
+def _jobs(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= 61:        # the most that Windows takes
+        raise argparse.ArgumentTypeError("must be from 1 to 61")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="codesentry",
@@ -54,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-file-size", type=_file_size, default=MAX_FILE_BYTES, metavar="BYTES",
                    help=f"skip files larger than this and list them on stderr "
                         f"(default: {MAX_FILE_BYTES}; 0 = no limit)")
+    p.add_argument("-j", "--jobs", type=_jobs, metavar="N",
+                   help="processes that share a big scan (default: one per CPU, at most 8)")
     p.add_argument("--keep", action="store_true",
                    help="keep the downloaded copy of GitHub repos (see the menu to delete it)")
     p.add_argument("--deps", action="store_true",
@@ -145,7 +154,8 @@ def main(argv=None) -> int:
                 return 2
         notes.append(f"Changed files scanned: {len(scanned)}")
     elif local:
-        findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped, ignored=ignored)
+        findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped, ignored=ignored,
+                        jobs=args.jobs)
     if args.deps and local:
         unchecked: list = []
         try:
@@ -167,7 +177,7 @@ def main(argv=None) -> int:
     for link in links:
         try:
             findings += scan_repo(link, args.min_severity, args.exclude, args.max_file_size, skipped,
-                                  args.keep, args.deps, warnings, ignored)
+                                  args.keep, args.deps, warnings, ignored, args.jobs)
         except RepoError as exc:
             print(f"codesentry: {link}: {exc}", file=sys.stderr)
             return 2

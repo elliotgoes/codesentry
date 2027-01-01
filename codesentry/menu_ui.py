@@ -357,7 +357,7 @@ def _scan_local(ui: _Ui):
     check = bool(manifests) and ui.ask_yes("[+] Also check dependencies online (OSV.dev)? [Y/n]: ")
     history = is_git_repo(path) and ui.ask_yes("[+] Also scan the git history for leaked secrets? [Y/n]: ")
     ui.out(f"\n{DIM}Scanning...{RESET}")
-    found = scan([path], skipped=skipped, ignored=ignored)
+    found = scan([path], skipped=skipped, ignored=ignored, jobs=None)
     if ignored:
         notes.append(ignored_summary(ignored))
     if check:
@@ -386,7 +386,8 @@ def _scan_github(ui: _Ui):
     warnings: List[str] = []
     ignored: List[Ignored] = []
     try:
-        found = scan_repo(link, skipped=skipped, keep=keep, deps=deps, warnings=warnings, ignored=ignored)
+        found = scan_repo(link, skipped=skipped, keep=keep, deps=deps, warnings=warnings, ignored=ignored,
+                          jobs=None)
     except RepoError as exc:
         ui.message("SCAN GITHUB REPO", str(exc))
         return None

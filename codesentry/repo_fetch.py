@@ -124,7 +124,7 @@ def scan_repo(link: str, min_severity: str = "LOW", exclude_globs=(),
               max_file_bytes: Optional[int] = MAX_FILE_BYTES,
               skipped: Optional[List[SkippedFile]] = None, keep: bool = False,
               deps: bool = False, warnings: Optional[List[str]] = None,
-              ignored: Optional[List[Ignored]] = None) -> List[Finding]:
+              ignored: Optional[List[Ignored]] = None, jobs: Optional[int] = 1) -> List[Finding]:
     """Findings for a GitHub repo, with paths shown as owner/repo/path. The clone is
     deleted afterwards, unless keep=True: then it stays in downloads_dir() until
     delete_download(). deps=True also checks pinned dependencies online
@@ -153,7 +153,7 @@ def scan_repo(link: str, min_severity: str = "LOW", exclude_globs=(),
         inner: List[SkippedFile] = []
         silenced: List[Ignored] = []
         found = scan([root], exclude_globs, min_severity, max_file_bytes, inner, use_ignore_file=False,
-                     ignored=silenced)
+                     ignored=silenced, jobs=jobs)
         prefix = f"{owner}/{repo}"
 
         def shown(p: str) -> str:
