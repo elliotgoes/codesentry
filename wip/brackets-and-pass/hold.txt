@@ -1,0 +1,27 @@
+npm:parse-server npm:@feathersjs/authentication npm:adminjs npm:appwrite npm:algoliasearch npm:openid-client npm:oidc-provider npm:simple-oauth2 npm:grant npm:@clerk/clerk-js npm:@clerk/localizations npm:supertokens-node npm:supertokens-auth-react
+npm:mailgun.js npm:@sendgrid/mail npm:email-templates npm:imapflow npm:basic-ftp npm:webdav npm:dockerode npm:minio npm:cassandra-driver npm:couchbase npm:neo4j-driver npm:snowflake-sdk npm:kafkajs npm:amqplib npm:mqtt npm:sip.js npm:jssip npm:verdaccio npm:pm2
+npm:http-proxy npm:got npm:axios npm:request npm:superagent npm:vuetify npm:quasar npm:naive-ui npm:@arco-design/web-react npm:tabulator-tables npm:ag-grid-community npm:handsontable npm:summernote npm:babylonjs npm:pixi.js npm:playcanvas npm:cesium npm:tone npm:video.js npm:hls.js npm:dashjs
+npm:@salesforce/core npm:jsforce npm:@shopify/shopify-api npm:@paypal/checkout-server-sdk npm:braintree npm:plaid npm:dropbox npm:box-node-sdk npm:node-zendesk npm:jira-client npm:@atlaskit/tokens npm:@mattermost/client npm:rocket.chat npm:wechaty npm:bitcore-lib npm:bitcoinjs-lib npm:@hashgraph/sdk npm:near-api-js npm:@metaplex-foundation/js
+npm:testcafe npm:nightwatch npm:karma npm:detox npm:appium npm:@wdio/utils npm:aws-cdk-lib npm:@pulumi/aws npm:@pulumi/azure-native npm:@google-cloud/storage npm:googleapis-common npm:react-native npm:@react-native-firebase/auth npm:expo npm:cordova npm:ember-source npm:angular npm:angular-translate npm:i18next npm:keystone npm:strapi npm:@medusajs/medusa npm:@vendure/core npm:vue-i18n
+pypi:pyramid pypi:tornado pypi:aiohttp pypi:fastapi pypi:httpx pypi:starlette pypi:sanic pypi:bottle pypi:cherrypy pypi:Products.CMFPlone pypi:wagtail pypi:django-allauth pypi:django-oauth-toolkit pypi:djangorestframework pypi:social-auth-core pypi:authlib pypi:oauthlib
+pypi:pyjwt pypi:python-jose pypi:itsdangerous pypi:passlib pypi:impacket pypi:pwntools pypi:netmiko pypi:napalm pypi:ncclient pypi:ldap3 pypi:python-ldap pypi:snowflake-connector-python pypi:elasticsearch pypi:opensearch-py pypi:influxdb pypi:stripe pypi:twilio pypi:sendgrid
+pypi:slack-sdk pypi:python-telegram-bot pypi:tweepy pypi:praw pypi:supervisor pypi:glances pypi:certbot pypi:zeep pypi:pywinrm pypi:pyvmomi pypi:proxmoxer pypi:docker pypi:kubernetes pypi:openstacksdk pypi:python-gitlab pypi:jira pypi:mitmproxy pypi:sqlmap pypi:gunicorn pypi:prefect pypi:luigi pypi:apache-superset
+pypi:zulip pypi:nikola pypi:mopidy pypi:deluge pypi:electrum pypi:heat pypi:ironic pypi:glance pypi:manila pypi:trove pypi:sahara pypi:octavia pypi:magnum pypi:barbican pypi:sagemaker pypi:streamlit pypi:gradio pypi:crewai pypi:open-webui pypi:snscrape pypi:robotframework-seleniumlibrary pypi:pytest-django
+gem:shopify_api gem:gibbon gem:sendgrid-ruby gem:twilio-ruby gem:slack-ruby-client gem:discordrb gem:googleauth gem:signet gem:oauth gem:oauth2 gem:jwt gem:ruby-openid gem:openid_connect gem:authlogic gem:sorcery gem:clearance gem:rodauth gem:warden gem:grape gem:hanami gem:padrino-admin gem:jekyll
+gem:alchemy_cms gem:camaleon_cms gem:comfortable_mexican_sofa gem:thredded gem:capybara gem:selenium-webdriver gem:webmock gem:vcr gem:elasticsearch gem:bunny gem:dalli gem:sequel gem:tiny_tds gem:winrm gem:rbvmomi gem:vagrant-aws gem:vmfloaty gem:train gem:bolt gem:r10k gem:hiera-eyaml gem:logstash-core gem:nexpose gem:wpscan gem:brakeman gem:dradis-plugins gem:huginn_agent gem:lhm
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/c/collabtive/collabtive_2.0+dfsg.orig.tar.gz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/b/b2evolution/b2evolution_2.4.7.orig.tar.gz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/p/phpgroupware/phpgroupware_0.9.16.012+dfsg.orig.tar.gz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/w/webcalendar/webcalendar_1.2.0+dfsg.orig.tar.gz
+url:https://archive.ubuntu.com/ubuntu/pool/universe/a/ampache/ampache_3.6-rzb2779+dfsg.orig.tar.xz
+url:https://archive.ubuntu.com/ubuntu/pool/universe/c/civicrm/civicrm_5.33.2+dfsg1.orig.tar.xz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/f/fusionforge/fusionforge_6.0.5.orig.tar.bz2
+url:https://archive.ubuntu.com/ubuntu/pool/universe/o/ocsinventory-server/ocsinventory-server_2.8.1+dfsg1.orig.tar.xz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/p/phpldapadmin/phpldapadmin_1.2.6.7.orig.tar.gz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/l/ldap-account-manager/ldap-account-manager_8.5.orig.tar.bz2
+url:https://archive.ubuntu.com/ubuntu/pool/universe/t/tt-rss/tt-rss_21~git20210204.b4cbc79+dfsg.orig.tar.xz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/i/icingaweb2/icingaweb2_2.8.2.orig.tar.gz
+url:https://archive.ubuntu.com/ubuntu/pool/universe/n/nagvis/nagvis_1.9.48.orig.tar.gz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/s/simplesamlphp/simplesamlphp_1.9.2.orig.tar.gz
+url:https://old-releases.ubuntu.com/ubuntu/pool/universe/z/zabbix/zabbix_7.0.2+dfsg.orig.tar.xz
+url:https://archive.ubuntu.com/ubuntu/pool/universe/m/matomo/matomo_5.8.0.orig.tar.xz
