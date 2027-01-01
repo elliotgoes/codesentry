@@ -1,12 +1,14 @@
 # test_false_positives.py
 # Things CodeSentry used to flag by mistake (found scanning a real training repo).
 
+import pytest
+
 from codesentry.scan_engine import scan_file
 
 
 def _ids(tmp_path, name, text):
     p = tmp_path / name
-    p.write_text(text)
+    p.write_text(text, encoding="utf-8")
     return [f.rule_id for f in scan_file(str(p))]
 
 
@@ -58,3 +60,35 @@ def test_double_dash_is_a_comment_only_in_sql_and_lua(tmp_path):
     sh = "kube-apiserver \\\n  --anonymous-auth=true \\\n  --v=2\n"
     assert "CS-K8S-005" in _ids(tmp_path, "start.sh", sh)
     assert _ids(tmp_path, "a.lua", "-- x = eval(s)\n") == []
+
+
+@pytest.mark.parametrize("line", [
+    # the key talks about a secret, or only begins like one
+    "token_url = 'login/oauth2'", "passwordHash: 'b67352fde8582b12f068c10fd9d29f9f'", "AUTH_MODE = 'saml-redirect'",
+    "basic_auth_user = 'elastic'", "labelPassword: 'Type it again'", "tokenizer = 'standard'", "author_login = 'maria2'",
+    # code between the quotes
+    "password = 'checkValue(x)'", '"password": "$t(lockRoomPassword):"', "token = '#{fetch_token}'",
+    "html = '<b>password: ' + pw + '</b>'", 'sb.append("password: ").append("x")', 'auth = "bearer {github_token}"',
+    # names, paths and the key itself
+    "password = 'form.password.label'", "token_x = '/run/secrets/token'", "token = 'WECHAT_TOKEN'",
+    '"auth_token": "auth_token"',
+    # the hash of a password, and a value already hidden
+    "password = '$2b$10$N9qo8uLOickgx2ZMRZoMye'", "password = '{SHA}5en6G6MezRroT3XKqkdPOmY'",
+    "password = '***hidden***'", "secret = '[REDACTED]'",
+    # text in another language
+    "password: '\u043f\u0430\u0440\u043e\u043b\u044c'", "password: '\u5bc6\u7801\u9519\u8bef'", "password: 'contrase\u00f1a'",
+    "password = 'Password:'",
+])
+def test_what_is_not_the_secret_itself(tmp_path, line):
+    assert "CS-SEC-007" not in _ids(tmp_path, "a.js", line + "\n")
+
+
+@pytest.mark.parametrize("line", [
+    "auth_header = 'Bearer 9f8a7b6c5d4e3f2a1b0c'",                      # the scheme says what the value is
+    "SECRET_KEY = '!vwm^sd$9#=ebollrn--dd3_x8-b=aj!c@lp8x)ha8r()^51^f'",  # what Django makes: r() is no call
+    "password = 'p@ss(word)'", "password = 'H7{\u201cQj1n28=;P'", "db_password = 'password'",
+    "password = 'admin.2024'", "password = 'correct-horse-battery'", "token = 'v1.9f8a7b6c5d4e'",
+    "secret = 'Changed_On_Friday_7'", "authorization_token = '9f8a7b6c5d4e'",
+])
+def test_secrets_that_look_a_bit_like_the_ones_above_are_still_found(tmp_path, line):
+    assert "CS-SEC-007" in _ids(tmp_path, "a.js", line + "\n")

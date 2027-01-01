@@ -84,6 +84,62 @@ def is_placeholder(value: str) -> bool:
     return False
 
 
+# ------------------------------------------------------------ not the secret
+# A key that talks about a secret, or a value that is something else. Labelled lines of real code
+# showed which ones give most of the false alarms.
+
+_WORD_BREAK = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
+# The last word of a key says what it holds: token_url, passwordHash, auth_mode, basic_auth_user.
+_HOLDS_OTHER = frozenset("""
+    hash hashed name names url uri path file filename type id ids label title placeholder hint column
+    header enable enabled disabled policy provider method scheme strategy plugin endpoint fqdn
+    expiry expires ttl issuer scope scopes length format prefix suffix message error description desc
+    text regex pattern status mode volume domain host server app apps module class page view route
+    count limit reset algorithm realm variable encryption port dir user username login email required
+    timeout version alg audience rotation validity within seconds minutes hours days age namespace
+""".split())
+_ABOUT = frozenset({"label", "title", "has", "is"})  # as the first word: labelPassword, isToken
+# Words that only begin like "auth" and "token".
+_LOOKALIKE = re.compile(r"(?i)author(?!i[sz])|tokeni[sz]")
+_ONLY_LETTERS = re.compile(r"(?i)[^a-z0-9]")
+
+# Code between two quotes: a call, a template, "#{x}", "$user->token", "' + x", "bearer {token}".
+_CODE = re.compile(r"(?<!\w)[A-Za-z_]{3,}\([\w.,'\" ]*\)|\$t?\(|[$#]\{|\{\{|\{\$|\$\w+->|=>|<%|^null$|^\)+[.,;+ ]|^[`'\"]?\s*\+ "
+                   r"|^(?i:bearer|basic|token) [{<(%]")
+# The name of a setting: form.password.label, messages.properties. Not a version or a JWT.
+_DOTTED_NAME = re.compile(r"(?!v\d|ey)[a-z_][a-z0-9_-]{0,24}(?:\.[a-zA-Z][\w-]{0,24})+\.?")
+_PATH = re.compile(r"(?:\.{0,2}|~)/[\w.-]+(?:/[\w.-]*)*")
+_CONSTANT = re.compile(r"[A-Z]+(?:_[A-Z]+)+")  # the name of a variable: DB_PASSWORD
+# What is stored to check a password, not the password: $2b$10$..., {SHA}...
+PASSWORD_HASH = re.compile(r"\$(?:2[abxy]?|5|6|argon2\w*|pbkdf2\S*|scrypt|apr1|1)\$"
+                           r"|(?:pbkdf2_sha\d+|bcrypt|argon2)\$|\{(?:SSHA|SHA|MD5|bcrypt|CRYPT)\}")
+# Hidden on purpose: "******", "[REDACTED]", "{password}".
+_HIDDEN = re.compile(r"\*{3}.*|[\[<{(]{0,3}[*#xX.\-_ ]{3,}|[\[<{].*[\]>}]|.*(?i:omitted|redacted).*")
+_ACCENTED_WORD = re.compile(r"[^\W\d_]+[ .]*")  # "contrase\u00f1a"
+
+
+def names_something_else(key: str) -> bool:
+    """token_url, passwordHash, tokenizer: the key does not say that its value is a secret."""
+    words = [w.lower() for w in _WORD_BREAK.split(key) if w]
+    return bool(_LOOKALIKE.search(key)) or bool(words) and (words[-1] in _HOLDS_OTHER or words[0] in _ABOUT)
+
+
+def _is_something_else(key: str, value: str) -> bool:
+    """Code, a path, a name, a password hash, or text in another language."""
+    if value.endswith(":") or any(c > "\u02ff" and c.isalpha() for c in value):
+        return True
+    if not value.isascii() and _ACCENTED_WORD.fullmatch(value):
+        return True
+    if any(rx.fullmatch(value) for rx in (_DOTTED_NAME, _PATH, _CONSTANT, _HIDDEN)):
+        return True
+    if _CODE.search(value) or PASSWORD_HASH.match(value):
+        return True
+    # The name again: "auth_token": "auth_token". Under a password key it can be the password.
+    plain = _ONLY_LETTERS.sub("", key).lower()
+    return (plain == _ONLY_LETTERS.sub("", value).lower() and len(_WORD_BREAK.split(key)) > 1
+            and not _PASSWORD_LIKE.search(key))
+
+
 # ------------------------------------------------------------ strict values
 # In an array, a define() or an assignment through brackets most strings are not
 # secrets but names and text: validation rules ("required|min:8"), casts
@@ -92,7 +148,6 @@ def is_placeholder(value: str) -> bool:
 # ("step2", "min:8"); in a secret it sits among the letters ("S3cret",
 # "9f8a7b") or touches a symbol ("senha@2024").
 
-_AUTHOR = re.compile(r"(?i)author(?!i[sz]ation)")  # begins like "auth" but names a person
 _KIND = re.compile(r"(?i)(?:type|name|method|model|flavor|plugin)s?$")  # says which one: auth_type, token_name
 _PASSWORD_END = re.compile(r"(?i)(?:password|passwd|pwd|senha|secret(?:[_-]?key)?|" + _PASS + r")$")
 # WordPress salts, the only secrets with spaces that are not taken for text: 64 random characters.
@@ -127,7 +182,7 @@ def strict_secret(m: "re.Match") -> bool:
     A passphrase, or a password made only of words, is dropped on purpose: in an
     array or through brackets it cannot be told from a translation or a column name."""
     key, value = m.group("key"), m.group("secret").strip()
-    if _AUTHOR.search(key) or _KIND.search(key) or is_placeholder(value) or _NOT_ASCII.search(value):
+    if names_something_else(key) or _KIND.search(key) or is_placeholder(value) or _NOT_ASCII.search(value):
         return False
     if value.lower() == key.lower():  # an enum: Kind["a2a_token"] = "a2a_token"
         return False
@@ -148,6 +203,7 @@ _NAMED_SECRET = re.compile(_KEYWORD)
 # or a type ("string").
 _LOWER_WORD = re.compile(r"(?!pass|your|(?:success|failed|failure|pending|approved?|completed?"
                          r"|invalid|incorrect|required|string|number|boolean)$)[a-z]{6,}")
+_PASSWORD_LIKE = re.compile(r"(?i)pass|pwd|senha")
 _PASSWORD_KEY = re.compile(r"(?i)pass|pwd|senha|secret")
 _STRONG_CHAR = re.compile(r"[0-9@#$%^&*_+=~|\\/<>\[\]{}]")
 _AUTH_SCHEME = re.compile(r"(?i)(?:bearer|basic|token)\s+\S{8,}")
@@ -182,6 +238,10 @@ def _hardcoded_secret(m: "re.Match") -> bool:
     if not value or is_placeholder(value) or _VERSION.fullmatch(value):
         return False
     if _INTERPOLATED.fullmatch(value):
+        return False
+    if _is_something_else(m.group("key"), value):
+        return False
+    if names_something_else(m.group("key")) and not _AUTH_SCHEME.fullmatch(value):  # auth_header = "Bearer 9f8a..."
         return False
     if not _quoted_key_opens_an_entry(m):
         return False

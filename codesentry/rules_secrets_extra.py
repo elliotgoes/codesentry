@@ -3,7 +3,8 @@
 
 import re
 
-from .rules_db import SECRET_KEY, make_rule as _r, is_placeholder, strict_secret, _VERSION, _INTERPOLATED
+from .rules_db import (SECRET_KEY, PASSWORD_HASH, make_rule as _r, is_placeholder, names_something_else,
+                       strict_secret, _INTERPOLATED, _PASSWORD_LIKE, _VERSION)
 
 CONFIG_NET = frozenset({".config"})
 PHP_RUBY = frozenset({".php", ".rb"})
@@ -26,15 +27,11 @@ _UNQUOTED_SECRET = (
     r"|[A-Za-z0-9_.-]{0,60}?" + _WORD_START + r"(?<!(?i:by[_-]))(?i:pass)(?:[_-]?\d{1,2})?)"
     r"['\"]?\s*(?:=|:(?=\s))\s*(?P<secret>(?![$%{\[(<!&*|>@=~`#\\])[!#-&(-~]{6,1000})"
 )
-# Keys that describe the auth setup instead of holding a secret: token_url, auth_mode, password_file...
-_DESCRIBES = re.compile(r"(?i)(?:type|mode|method|provider|scheme|ur[il]|endpoint|host|port|file|path|dir"
-                        r"|header|names?|user|username|enabled?|required|ttl|timeout|expir[ey]s?|length"
-                        r"|version|format|algorithm|alg|issuer|audience|realm|domain|policy|rotation|prefix"
-                        r"|validity|within|seconds|minutes|hours|days|(?<![a-z])(?:age|id)"
-                        r"|hash|sha\d*|public[_-]?key|namespace|class)$")
+# More keys that do not hold the secret itself: root_password_sha2, tokenendpoint, signing.publickey.
+_DESCRIBES = re.compile(r"(?i)(?:type|mode|method|provider|scheme|ur[il]|endpoint|host|port|file|path|name"
+                        r"|enabled?|required|timeout|sha\d*|public[_-]?key)$")
 _NOT_A_SECRET = re.compile(r"(?i)true|false|yes|no|on|off|null|none|nil|enabled|disabled|required|optional"
                            r"|default|string|hidden")
-_PASSWORD_LIKE = re.compile(r"(?i)pass|pwd|senha")
 _DIGIT_OR_SYMBOL = re.compile(r"[0-9@#$%^&*+=~|!?]")
 _UNICODE_ESCAPE = re.compile(r"\\u[0-9A-Fa-f]{4}")  # translated text in .properties files
 # A value that points at the secret instead of being it: a path, a URL, a cloud resource, a call or an
@@ -45,8 +42,6 @@ _REFERENCE = re.compile(
     r"|.*\.(?:pem|key|crt|cer|p12|pfx|jks|txt|json|ya?ml|conf|gpg|asc)$|(?:.*[/:.])?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 # Words and short numbers: "db-credentials-2", "oauth2", "HS256", "creds_jan_2026".
 _NAME = re.compile(r"(?:[A-Za-z]{1,16}\d{0,3}|\d{1,4})(?:[-_./:](?:[A-Za-z]{1,16}\d{0,3}|\d{1,4}))*")
-# What is stored to check a password, not the password: $2b$10$..., {SHA}...
-_PASSWORD_HASH = re.compile(r"\$(?:2[abxy]?|5|6|argon2\w*|pbkdf2\S*|scrypt|apr1|1)\$|\{(?:SSHA|SHA|MD5|bcrypt|CRYPT)\}")
 _LABEL = re.compile(r"[A-Z][a-z]+")  # "password=Passwort": a form label in some language
 _LINE_START = re.compile(r"\s{0,200}(?:[#;]\s{0,20})?(?:-\s{1,20})?(?:export\s{1,20})?['\"]?")
 _LINE_END = re.compile(r"['\"]?(?:\s+[#;].*)?\s*$")
@@ -55,11 +50,13 @@ _LINE_END = re.compile(r"['\"]?(?:\s+[#;].*)?\s*$")
 def _config_secret(m: "re.Match") -> bool:
     """CS-SEC-023: an unquoted value under a secret key, unless it is clearly not a secret."""
     key, value = m.group("key"), m.group("secret").rstrip(",;)")
-    if _DESCRIBES.search(key) or _NOT_A_SECRET.fullmatch(value) or is_placeholder(value):
+    if names_something_else(key) or _DESCRIBES.search(key):
+        return False
+    if _NOT_A_SECRET.fullmatch(value) or is_placeholder(value):
         return False
     if _VERSION.fullmatch(value) or _INTERPOLATED.fullmatch(value) or value.endswith("..."):  # "sk-ant-..."
         return False
-    if _REFERENCE.match(value) or _PASSWORD_HASH.match(value):
+    if _REFERENCE.match(value) or PASSWORD_HASH.match(value):
         return False
     text = _UNICODE_ESCAPE.sub("", value)
     if len(set(text)) < 3:  # "******" is a mask
