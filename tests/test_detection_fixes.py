@@ -53,6 +53,107 @@ def test_prefixed_and_camel_case_keys_are_detected(tmp_path):
         assert len(_found(tmp_path, f"k{i}.ts", line % SECRET, SEC)) == 1, line
 
 
+# ------------------------------------------------------------ keys in brackets
+
+def test_assignment_through_brackets_is_detected_and_masked(tmp_path):
+    for i, (ext, line) in enumerate([
+        ("php", "$config['db_password'] = '%s';\n"),
+        ("php", "$db['default']['password'] = '%s';\n"),
+        ("php", "$cfg[ 'db_pass' ]='%s';\n"),
+        ("py", 'os.environ["DB_PASSWORD"] = "%s"\n'),
+        ("rb", 'config[:password] = "%s"\n'),
+        ("rb", 'config[ :password ] = "%s"\n'),
+        ("rb", "ENV['API_TOKEN'] = '%s'\n"),
+        ("js", "process.env['API_TOKEN'] = '%s';\n"),
+        ("cs", 'settings["Smtp.Password"] = "%s";\n'),
+    ]):
+        [hit] = _found(tmp_path, f"k{i}.{ext}", line % SECRET, SEC)
+        assert "****" in hit.snippet and SECRET not in hit.snippet, line
+
+
+def test_brackets_take_passwords_that_carry_a_number(tmp_path):
+    for i, line in enumerate([
+        "$config['password'] = 'hunter2';\n",
+        "app.config['SECRET_KEY'] = '123456790'\n",       # Flask tutorials
+        "headers['Authorization'] = 'Bearer 9f8a7b6c5d4e3f2a1b0c';\n",
+        "$config['smtp_pass'] = 'qwzxkvbnmlpoiuyt';\n",  # the 16 letters of a Google app password
+    ]):
+        assert len(_found(tmp_path, f"n{i}.php", line, SEC)) == 1, line
+
+
+def test_text_and_names_in_brackets_are_not_secrets(tmp_path):
+    for i, line in enumerate([
+        # translations
+        "$_['entry_password'] = 'Password';\n",
+        "$string['password'] = 'Your password';\n",
+        "$lang['password'] = 'Mot de passe';\n",
+        "$lang['pass'] = 'Contraseña2';\n",
+        'lang["password"] = "Contrase\\u00f1a";\n',
+        "$lang['password_hint'] = 'Use 8 characters, 1 number and 1 symbol (!@#$%)';\n",
+        # error codes, rules, kinds and enums
+        'errors["password"] = "invalid_auth"\n',
+        "$rules['password'] = 'required|min:8';\n",
+        'config["auth_type"] = "oauth-m2m"\n',
+        'kind: Literal["a2a_token_failed"] = "a2a_token_failed"\n',
+        'AuthType["RegistrationToken"] = "org.matrix.msc3231.login.registration_token";\n',
+        # read from somewhere else
+        'config["password"] = os.environ["DB_PASSWORD"]\n',
+        'headers["Authorization"] = "Bearer #{token2b}"\n',
+        # placeholders
+        "$config['password'] = 'yourpasswordhere';\n",
+        "$config['password'] = 'your pass goes here';\n",
+        # a variable as the index, an Angular binding, a ternary
+        'seen[token] = "user1234"\n',
+        "$seen[ $token ] = 'user1234';\n",
+        '<app-login [password]="form.pa55word"></app-login>\n',
+        "const mode = sms ? codes['sms-token'] : '%s';\n" % SECRET,
+    ]):
+        assert _found(tmp_path, f"t{i}.php", line, SEC) == [], line
+
+
+# ------------------------------------------------------------ the word "pass"
+
+def test_pass_is_a_key_when_it_is_a_whole_word(tmp_path):
+    for i, line in enumerate([
+        "createTransport({ auth: { user: 'me', pass: '%s' } });\n",
+        '{"pass": "%s"}\n',
+        'DB_PASS = "%s"\n',
+        "$db_pass = '%s';\n",
+        "const smtpPass = '%s';\n",
+    ]):
+        [hit] = _found(tmp_path, f"p{i}.js", line % SECRET, SEC)
+        assert "****" in hit.snippet and SECRET not in hit.snippet, line
+
+
+def test_words_that_only_contain_pass_are_not_keys(tmp_path):
+    for word in ("bypass", "byPass", "by_pass", "by-pass", "passed", "passive", "passport", "compass",
+                 "trespass", "pass_rate", "passRate", "pass-through", "PASS_COUNT"):
+        content = ("{ '%s': '%s' }\n$x['%s'] = '%s';\n['%s' => '%s'];\ndefine('%s', '%s');\n"
+                   % ((word, SECRET) * 4))
+        assert _found(tmp_path, "w.php", content) == [], word
+
+
+def test_pass_needs_a_password_and_not_a_label_or_a_result(tmp_path):
+    for i, value in enumerate(["letmein", "hunter2", "qwzx kvbn mlpo iuyt"]):
+        assert len(_found(tmp_path, f"a{i}.js", "pass: '%s',\n" % value, SEC)) == 1, value
+    for i, line in enumerate([
+        "typePass: 'Password',\n",
+        "typePass: 'Contraseña2',\n",
+        '{"pass": "\\u041f\\u0430\\u0440\\u043e\\u043b\\u044c"}\n',
+        "{ pass: 'success', fail: 'danger' }\n",
+        "statuses = {'safe': 'pending', 'pass': 'pending'}\n",
+        "const PASS = 'passed';\n",
+        "HIGH_PASS = 'high_pass'\n",
+        "pass: 'yourpassword',\n",
+        "pass: 'string',\n",
+        "proxy_pass: 'http://127.0.0.1:8080/v1a2b3c',\n",
+        "pass: '#{pass}',\n",
+    ]):
+        assert _found(tmp_path, f"b{i}.js", line, SEC) == [], line
+    # a key that another word already names keeps taking any value
+    assert len(_found(tmp_path, "c.js", "AUTH_PASS = 'MySecretValue'\n", SEC)) == 1
+
+
 # ------------------------------------------------------------ every match
 
 def test_every_match_on_a_line_is_reported_with_its_column(tmp_path):
@@ -162,7 +263,10 @@ def test_ignore_markers_can_name_the_rules(tmp_path):
 def test_long_minified_lines_scan_in_linear_time(tmp_path):
     # Each line used to take seconds (100k chars) to minutes (1M): unanchored or
     # unbounded repeats were retried at every position of the line.
-    lines = ["a" * 100_000, "token_" * 16_000, "aB3-_" * 20_000, "#" * 100_000, 'a:"x' * 25_000]
+    lines = ["a" * 100_000, "token_" * 16_000, "aB3-_" * 20_000, "#" * 100_000, 'a:"x' * 25_000,
+             "pass_" * 20_000, "pass']" * 16_000, "pass'] = " * 11_000, "password" + " " * 100_000,
+             "password']" + " " * 100_000, "password'] =" + " " * 100_000,
+             '"password":"abcdef1",' * 40_000, "$c['pass']='abcdef1';" * 40_000]
     p = _write(tmp_path, "min.py", "\n".join(lines) + "\n")
     start = time.perf_counter()
     scan_file(p, max_file_bytes=0)

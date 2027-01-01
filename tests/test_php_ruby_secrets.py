@@ -31,7 +31,10 @@ def _found(tmp_path, name, line):
     ("a.php", "$db = connect(array('user' => 'root', 'db_password'   =>   '%s'));"),
     ("a.php", "'Authorization' => 'Bearer %s',"),
     ("a.php", "// 'clientSecret' => '%s',"),  # a secret in a comment is still leaked
+    ("a.php", "define('DB_PASS', '%s');"),
+    ("a.php", "return ['user' => 'root', 'pass' => '%s'];"),
     ("a.rb", ':password => "%s"'),
+    ("a.rb", ":smtp_pass => '%s'"),
     ("a.rb", "connect(:user => 'root', 'api_key' => '%s')"),
 ])
 def test_php_and_ruby_forms_are_reported_and_masked(tmp_path, name, line):
@@ -68,6 +71,12 @@ def test_random_values_and_common_passwords_are_reported(tmp_path, value):
     assert len(_found(tmp_path, "a.php", f"'password' => '{value}',")) == 1
 
 
+def test_plain_passwords_are_reported_under_pass_and_secret_too(tmp_path):
+    for line in ("'pass' => 'hunter2',", "define('DB_PASS', '12345678');", "'secret_key' => '12345678',",
+                 "'smtp_pass' => 'qwzxkvbnmlpoiuyt',", "'password' => 'qwzx kvbn mlpo iuyt',"):
+        assert len(_found(tmp_path, "a.php", line)) == 1, line
+
+
 def test_words_with_a_longer_number_are_reported_under_any_key(tmp_path):
     for value in ("shared123", "users2024", "Fix12345"):  # not the algorithms ed25519, rs256 and x509
         assert len(_found(tmp_path, "a.php", f"'api_token' => '{value}',")) == 1, value
@@ -96,6 +105,9 @@ def test_wordpress_salts_are_reported_even_with_spaces(tmp_path):
     "'password_hint' => '8文字以上で入力してください',",
     "define('LAN_PASSWORD', 'Contrase&#241;a');",
     "'lock_passwords' => 'crwdns5974:0crwdne5974:0',",
+    "'pass' => 'Mot de passe',",
+    "define('CHECKSUMS_PASS', 'All 12 files verified.');",
+    "'password' => \"Contrase\\u00f1a2b\",",
     # read from somewhere else
     "'password' => env('DB_PASSWORD'),",
     "'password' => env('DB_PASSWORD', ''),",
@@ -132,6 +144,12 @@ def test_wordpress_salts_are_reported_even_with_spaces(tmp_path):
     "'id-kp-serverAuth' => '1.3.6.1.5.5.7.3.1',",
     "'requests_auth' => '\\WpOrg\\Requests\\Auth',",
     "'tymon/jwt-auth' => '^1.0.2',",
+    # kinds, and a name equal to its key
+    "'auth_type' => 'v3applicationcredential',",
+    "'token_method' => 'auth123',",
+    "'a2a_token_failed' => 'a2a_token_failed',",
+    "'token_event' => 'org.matrix.msc3231.token',",
+    "'auth_bypass' => 'level2',",
     # a user name, an address, a date, the hash Laravel's UserFactory ships
     "'author' => 'b4rt1k99',",
     "'token_url' => 'https://login.empresa.com.br/9f8a7b6c5d4e/oauth2/token',",

@@ -45,13 +45,19 @@ def _r(rid, name, sev, cwe, regex, fix, secret=False, exts=None, check=None, rev
 
 make_rule = _r  # public name for the extra rule packs
 
+# The words that name a secret. "pass" is apart because it is also a test result
+# and a step: it counts only as the last word of the key (pass, DB_PASS, smtpPass),
+# never in bypass, by_pass, pass_rate or passport.
+_KEYWORD = r"(?i:password|passwd|pwd|senha|secret|api[_-]?key|token|auth)"
+_PASS = r"(?<!(?i:by))(?<!(?i:by[_-]))(?i:pass)(?!\w)"
+
 # The key of a hardcoded secret (CS-SEC-007 and CS-SEC-023). It may be quoted
 # ({"password": ...}), prefixed (DB_PASSWORD, client_secret, x-api-key) or
 # camelCase (clientSecret); the keyword must start the key or follow "_", "-"
 # or a lower-to-upper case change. The bounded repeats keep the scan linear on
 # long minified lines.
 SECRET_KEY = (r"(?<![A-Za-z0-9])(?P<key>(?:[A-Za-z0-9_-]{0,40}?(?:[_-]|(?<=[a-z0-9])(?=[A-Z])))?"
-              r"(?i:password|passwd|pwd|senha|secret|api[_-]?key|token|auth)\w{0,40})")
+              r"(?:" + _KEYWORD + r"\w{0,40}|" + _PASS + r"))")
 
 
 # ------------------------------------------------------------ placeholders
@@ -78,6 +84,70 @@ def is_placeholder(value: str) -> bool:
     return False
 
 
+# ------------------------------------------------------------ strict values
+# In an array, a define() or an assignment through brackets most strings are not
+# secrets but names and text: validation rules ("required|min:8"), casts
+# ("hashed"), translations, error codes ("invalid_auth"), routes, classes, columns.
+# Numbers tell them apart. In a name a number is short and closes a word
+# ("step2", "min:8"); in a secret it sits among the letters ("S3cret",
+# "9f8a7b") or touches a symbol ("senha@2024").
+
+_AUTHOR = re.compile(r"(?i)author(?!i[sz]ation)")  # begins like "auth" but names a person
+_KIND = re.compile(r"(?i)(?:type|name|method|model|flavor|plugin)s?$")  # says which one: auth_type, token_name
+_PASSWORD_END = re.compile(r"(?i)(?:password|passwd|pwd|senha|secret(?:[_-]?key)?|" + _PASS + r")$")
+# WordPress salts, the only secrets with spaces that are not taken for text: 64 random characters.
+_WP_SALT = re.compile(r"(?:SECURE_)?AUTH_(?:KEY|SALT)")
+# Text in another language, also when JSON or JavaScript escapes it ("Contrase\u00f1a").
+_NOT_ASCII = re.compile(r"[^\x00-\x7f]|\\u(?!00[0-7])")
+# Never part of a secret: the scheme in "Bearer <token>" and variables ("#{ruby}", "{$php}", "$php").
+_AROUND = re.compile(r"(?i)^(?:bearer|basic|token)\s+(?=\S{8,}$)|#\{[^}]*\}?|\{\$[^}]*\}?|(?<!\S)\$\w[\w>-]*$")
+# URL, e-mail, date, colour, password hash ("$2y$10$..."), Crowdin marker, reversed
+# domain ("org.matrix.msc3231"), or a regex with a range such as [a-z].
+_OTHER_DATA = re.compile(r"^(?:\w+://|[\w.+-]+@[\w-]+\.[\w.-]+$|\d{4}-\d\d-\d\d|#[0-9A-Fa-f]{3,8}$"
+                         r"|\$\w+\$|crwdns\d|(?:com|org|net|io)\.[a-z])|\[\^?\w-\w")
+# A digit next to a symbol: senha@2024, Mudar1!. Left out: "%1$s" (sprintf),
+# "&#241;" (HTML), "^1.0.2" (version), "?a=1&b=2" and "oauth2#token" (route).
+_DIGIT_BY_SYMBOL = re.compile(r"(?<!%)\d(?:[!@$*]|#$)|[!@$*]\d|(?<!&)#\d")
+# Under a password or secret key these count too: 12345678, hunter2, empresa_2024
+# (four digits, or it could be a CSS class: col-md-12, text-gray-500) and the app
+# password of a Google account, 16 letters shown in groups of four. But not
+# "yourpasswordhere", which also has 16.
+_PLAIN_PASSWORD = re.compile(r"\d+|[A-Za-z]+\d|[A-Za-z]+(?:[-_.][A-Za-z]+)*[-_.]\d{4,}"
+                             r"|(?!.*(?:your|here))(?:[a-z]{16}|[a-z]{4}(?: [a-z]{4}){3})")
+# Words that may carry a number.
+_WORD = re.compile(r"[A-Za-z]*\d?|\d+|v?\d{1,2}[a-z]{1,5}\d?"           # step2, 64, 30days, v1beta1
+                   r"|[A-Za-z]*[a-z][24][A-Z]?[a-z]{2}[A-Za-z]*"       # google2fa, OAuth2Client
+                   r"|[A-Za-z]*(?i:sha\d{3}|base64|argon2i)[A-Za-z]*"  # HmacSHA256, base64, argon2id
+                   r"|(?i:(?:aes|rsa|ed|x|[ehpr]s)\d{3,5})")           # aes256, ed25519, x509, RS256
+
+
+def strict_secret(m: "re.Match") -> bool:
+    """Keep random values and passwords that carry a number; drop names and text.
+
+    A passphrase, or a password made only of words, is dropped on purpose: in an
+    array or through brackets it cannot be told from a translation or a column name."""
+    key, value = m.group("key"), m.group("secret").strip()
+    if _AUTHOR.search(key) or _KIND.search(key) or is_placeholder(value) or _NOT_ASCII.search(value):
+        return False
+    if value.lower() == key.lower():  # an enum: Kind["a2a_token"] = "a2a_token"
+        return False
+    value = _AROUND.sub("", value).strip()
+    if _PASSWORD_END.search(key) and _PLAIN_PASSWORD.fullmatch(value):
+        return True
+    if any(c.isspace() for c in value):
+        return bool(_WP_SALT.fullmatch(key)) and any(c.isdigit() for c in value)
+    if _OTHER_DATA.search(value):
+        return False
+    return bool(_DIGIT_BY_SYMBOL.search(value)) or not all(_WORD.fullmatch(part) for part in re.split(r"[\W_]+", value))
+
+
+# ------------------------------------------------------------ CS-SEC-007
+_NAMED_SECRET = re.compile(_KEYWORD)
+# Under "pass" alone, a password without numbers: letmein. Not a label ("Password"),
+# a name ("high_pass"), a placeholder ("yourpassword"), a state ("passed", "pending")
+# or a type ("string").
+_LOWER_WORD = re.compile(r"(?!pass|your|(?:success|failed|failure|pending|approved?|completed?"
+                         r"|invalid|incorrect|required|string|number|boolean)$)[a-z]{6,}")
 _PASSWORD_KEY = re.compile(r"(?i)pass|pwd|senha|secret")
 _STRONG_CHAR = re.compile(r"[0-9@#$%^&*_+=~|\\/<>\[\]{}]")
 _AUTH_SCHEME = re.compile(r"(?i)(?:bearer|basic|token)\s+\S{8,}")
@@ -91,8 +161,10 @@ def _quoted_key_opens_an_entry(m: "re.Match") -> bool:
     s, start = m.string, m.start("key")
     if start == 0 or s[start - 1] not in "'\"":
         return True
-    before = s[:start - 1].rstrip()
-    return not before or before[-1] in "{,(["
+    i = start - 2  # walk back over the spaces: a slice per key is quadratic on a minified line
+    while i >= 0 and s[i].isspace():
+        i -= 1
+    return i < 0 or s[i] in "{,(["
 
 
 # A value that is only a variable or a bind parameter is not a secret: '$pass_new', "${TOKEN}", %s, :pw
@@ -101,6 +173,11 @@ _INTERPOLATED = re.compile(r"\$\{?\w+\}?|\{\{?[\w. ]+\}?\}|%\(\w+\)s|%s|:\w+|\?"
 
 def _hardcoded_secret(m: "re.Match") -> bool:
     """CS-SEC-007: keep real values and passphrases; drop placeholders and UI text."""
+    if m.group("index"):
+        # config['password'] and config[:password]. A bare name is a variable
+        # (errors[CONF_PASSWORD]) or an Angular binding ([password]="expr").
+        start = m.start("key")
+        return (m.group("index")[0] in "'\"" or m.string[start - 1:start] == ":") and strict_secret(m)
     value = m.group("secret").strip()
     if not value or is_placeholder(value) or _VERSION.fullmatch(value):
         return False
@@ -108,6 +185,8 @@ def _hardcoded_secret(m: "re.Match") -> bool:
         return False
     if not _quoted_key_opens_an_entry(m):
         return False
+    if not _NAMED_SECRET.search(m.group("key")):  # only "pass" says that it is a secret
+        return strict_secret(m) or bool(_LOWER_WORD.fullmatch(value))
     if not any(c.isspace() for c in value):
         return True
     if _AUTH_SCHEME.fullmatch(value):  # "Bearer 9f8a7b6c5d4e3f2a"
@@ -146,7 +225,8 @@ RULES = [
        r"\b(?P<secret>eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b",
        "Do not hardcode tokens; issue them at runtime.", True, reveal=3),
     _r("CS-SEC-007", "Hardcoded password / secret", "HIGH", "CWE-798",
-       SECRET_KEY + r"['\"]?\s*[:=]\s*(?P<q>['\"])(?P<secret>[^'\"\n]{6,1000})(?P=q)",
+       SECRET_KEY + r"(?:(?P<index>['\"]?\s*\])\s*=|['\"]?\s*[:=])"
+       r"\s*(?P<q>['\"])(?P<secret>[^'\"\n]{6,1000})(?P=q)",
        "Read secrets from environment variables or a secret manager.", True,
        check=_hardcoded_secret),
     _r("CS-SEC-008", "Credentials inside URL", "MEDIUM", "CWE-798",
