@@ -267,8 +267,8 @@ def _hardcoded_secret(m: "re.Match") -> bool:
 
 
 def _url_credentials(m: "re.Match") -> bool:
-    """CS-SEC-008: skip documentation URLs such as https://user:<password>@example.com."""
-    return not any(is_placeholder(m.group(g)) for g in ("user", "secret", "host"))
+    """CS-SEC-008: skip documentation URLs such as https://user:<password>@example.com or user:****@host."""
+    return not (_HIDDEN.fullmatch(m.group("secret")) or any(is_placeholder(m.group(g)) for g in ("user", "secret", "host")))
 
 
 def _letters_and_digits(m: "re.Match") -> bool:

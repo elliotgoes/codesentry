@@ -92,3 +92,9 @@ def test_what_is_not_the_secret_itself(tmp_path, line):
 ])
 def test_secrets_that_look_a_bit_like_the_ones_above_are_still_found(tmp_path, line):
     assert "CS-SEC-007" in _ids(tmp_path, "a.js", line + "\n")
+
+
+@pytest.mark.parametrize("hidden", ["****", "***", "xxx", "-redacted-", "[REDACTED]", "{password}", "..."])
+def test_password_already_hidden_in_a_url_is_not_a_secret(tmp_path, hidden):
+    assert _ids(tmp_path, "a.py", f"DSN = 'postgres://admin:{hidden}@db.internal/app'\n") == []
+    assert _ids(tmp_path, "b.py", "DSN = 'postgres://admin:x-redPanda7@db.internal/app'\n") == ["CS-SEC-008"]
