@@ -5,6 +5,7 @@ import html
 import json
 from datetime import datetime, timezone
 from typing import List, Sequence
+from urllib.parse import quote
 
 from .scan_engine import Finding, Ignored, SkippedFile
 from .rules_db import RULES, SEVERITY_ORDER
@@ -40,6 +41,18 @@ def as_json(findings: List[Finding]) -> str:
     return json.dumps([f.to_dict() for f in findings], indent=2, ensure_ascii=False)
 
 
+def _uri(file: str) -> str:
+    """The file as SARIF wants it: a space, a # or a % in the name would make it another address."""
+    if "://" in file:           # a page of --site
+        return file
+    return quote(file.replace("\\", "/"), safe="/:@!$&'()*+,;=~", errors="surrogateescape")
+
+
+def _sarif_message(f: Finding) -> str:
+    _, at, commit = f.file.partition(" (commit ")       # only in what --history finds
+    return f"{f.name}{at}{commit}. {f.fix}"
+
+
 def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFile] = ()) -> str:
     rules = [{
         "id": r.id,
@@ -51,10 +64,10 @@ def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFil
     results = [{
         "ruleId": f.rule_id,
         "level": _SARIF_LEVEL[f.severity],
-        "message": {"text": f"{f.name}. {f.fix}"},
+        "message": {"text": _sarif_message(f)},
         "properties": {"confidence": f.confidence},
         "locations": [{"physicalLocation": {
-            "artifactLocation": {"uri": f.file.replace("\\", "/")},
+            "artifactLocation": {"uri": _uri(f.file)},
             "region": {"startLine": f.line, "startColumn": f.column},
         }}],
     } for f in findings]
@@ -70,7 +83,7 @@ def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFil
                 "level": "warning",
                 "message": {"text": f"File not scanned: {s.reason}."},
                 "locations": [{"physicalLocation": {
-                    "artifactLocation": {"uri": s.file.replace("\\", "/")}}}],
+                    "artifactLocation": {"uri": _uri(s.file)}}}],
             } for s in skipped],
         }]
     doc = {

@@ -68,13 +68,13 @@ def build_parser() -> argparse.ArgumentParser:
 def _utf8_output() -> None:
     """Write UTF-8. On Windows a pipe or a redirect (`codesentry . -f json > report.json`) uses the
     console code page, and the first emoji in the scanned code raised UnicodeEncodeError: the report
-    came out empty and the exit code was 1, the same as "findings found". The menu already did this."""
+    came out empty and the exit code was 1, the same as "findings found". The menu already did this.
+    On Linux the name of a file can have bytes that are not UTF-8: they come out as \\udce9."""
     for stream in (sys.stdout, sys.stderr):
         encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "").replace("_", "")
-        if encoding in ("utf8", "utf8sig"):
-            continue
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            stream.reconfigure(encoding=None if encoding in ("utf8", "utf8sig") else "utf-8",
+                               errors="backslashreplace")
         except (AttributeError, ValueError, OSError):
             pass
 
@@ -188,7 +188,7 @@ def main(argv=None) -> int:
 
     if args.output:
         try:
-            with open(args.output, "w", encoding="utf-8") as fh:
+            with open(args.output, "w", encoding="utf-8", errors="backslashreplace") as fh:
                 fh.write(report + "\n")
         except OSError as exc:
             return _output_error(args.output, exc.strerror or exc)

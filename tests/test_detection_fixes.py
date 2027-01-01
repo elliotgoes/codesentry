@@ -8,6 +8,8 @@ import os
 import sys
 import time
 
+import pytest
+
 from codesentry.cli_main import main
 from codesentry.scan_engine import mask, scan, scan_file
 
@@ -299,3 +301,19 @@ def test_report_to_a_pipe_in_another_encoding_comes_out_whole(tmp_path, monkeypa
     pipe.flush()
     out = raw.getvalue().decode("utf-8")
     assert code == 1 and "CS-INJ-001" in out and emoji in out
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems do not allow this file name")
+@pytest.mark.parametrize("fmt", ["text", "json", "html", "sarif"])
+def test_report_with_a_file_name_that_is_not_utf8(tmp_path, monkeypatch, fmt):
+    """It stopped with UnicodeEncodeError, and the exit code was 1, the same as "findings found"."""
+    with open(os.fsencode(tmp_path) + b"/caf\xe9 #1.py", "w") as fh:
+        fh.write("x = eval(a)\n")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="utf-8"))
+    codes = main([str(tmp_path), "-f", fmt]), main([str(tmp_path), "-f", fmt, "-o", str(tmp_path / "report")])
+    sys.stdout.flush()
+    name = "caf%E9%20%231.py" if fmt == "sarif" else r"caf\udce9 #1.py"
+    for report in (raw.getvalue(), (tmp_path / "report").read_bytes()):
+        assert name in report.decode("utf-8")
+    assert codes == (1, 1)
