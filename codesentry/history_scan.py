@@ -56,13 +56,15 @@ def _is_excluded(excluded, root: str, file: str) -> bool:
 def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str = "LOW",
                  exclude_globs: Iterable[str] = (), use_ignore_file: bool = True) -> List[Finding]:
     """Secret findings in lines that were ever added to the repo, reported once at the commit
-    that added them. Honors --exclude and .codesentryignore like the normal scan. Secrets still present in the current files are skipped: the normal scan
-    already reports those."""
+    that added them. Honors --exclude and .codesentryignore like the normal scan. Secrets still
+    present in the current files are skipped: the normal scan already reports those. Secrets are
+    compared by their fingerprint, not by the masked snippet, so the old value of a secret that was
+    changed in place is reported."""
     root = os.path.abspath(path)
-    # Secrets are compared by the hash of their value, not by the masked snippet: two different keys
-    # under the same name mask to the same 'api_key = "****"'.
-    still_here: Set[Tuple[str, str]] = {
-        (os.path.relpath(f.file, root).replace(os.sep, "/"), f.fingerprint or f.snippet) for f in current}
+    still_here: Set[Tuple[str, str]] = set()
+    for f in current:
+        rel = os.path.relpath(f.file, root).replace(os.sep, "/")
+        still_here |= {(rel, f.fingerprint), (rel, f.rule_id)}      # rule_id: see flush()
     threshold = SEVERITY_ORDER[min_severity]
     globs = list(exclude_globs) + (read_ignore_file(root) if use_ignore_file else [])
     excluded = _excluder(root, globs)
@@ -78,9 +80,11 @@ def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str =
             for f in _scan_lines(lines, file_kind(file), file):
                 if not f.rule_id.startswith("CS-SEC") or SEVERITY_ORDER[f.severity] < threshold:
                     continue
-                same = f.fingerprint or f.snippet
-                key = (f.rule_id, file, same)
-                if key in seen or (file, same) in still_here:
+                # No fingerprint: the diff has the BEGIN line of a private key but not the whole key.
+                # Which key it is can't be told, so one still in the file is taken to be the same.
+                secret = f.fingerprint or f.rule_id
+                key = (f.rule_id, file, secret)
+                if key in seen or (file, secret) in still_here:
                     continue
                 seen.add(key)
                 f.line = numbers[f.line - 1]
@@ -101,6 +105,7 @@ def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str =
             if file and (set(file.split("/")) & _SKIP_DIRS or _is_excluded(excluded, root, file)):
                 file = None
         elif raw.startswith("@@"):
+            flush(); lines, numbers = [], []        # a private key does not go on in the next hunk
             m = _HUNK.match(raw)
             num = int(m.group(1)) if m else 0
         elif raw.startswith("+") and file:

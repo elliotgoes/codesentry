@@ -3,8 +3,8 @@
 
 import os
 import re
+import hmac
 import fnmatch
-import hashlib
 from dataclasses import dataclass, asdict, field
 from typing import Callable, Iterable, List, NamedTuple, Optional
 
@@ -48,15 +48,14 @@ class Finding:
     snippet: str
     fix: str
     column: int = 1
-    # Secret rules only: a short hash of the secret value. Never printed (to_dict drops it); the
-    # history scan uses it to tell two secrets under the same key apart, since their masked
-    # snippets are identical ('api_key = "****"').
-    fingerprint: str = field(default="", repr=False)
+    # Secret rules only: a hash of the secret, equal only for equal secrets (see _fingerprint). The
+    # masked snippets all look the same ('api_key = "****"'). Never part of a report: to_dict drops it.
+    fingerprint: str = field(default="", repr=False, compare=False)
 
     def to_dict(self):
-        d = asdict(self)
-        d.pop("fingerprint", None)
-        return d
+        data = asdict(self)
+        del data["fingerprint"]
+        return data
 
 
 class SkippedFile(NamedTuple):
@@ -184,11 +183,35 @@ def _secret_snippet(rule, match) -> str:
     return (text[:a] + mask(match.group("secret"), rule.reveal) + text[b:])[:120]
 
 
-def _fingerprint(rule, match) -> str:
-    """A short hash of what the secret rule matched: its `secret` group, or the whole match."""
-    has_group = "secret" in rule.pattern.groupindex and match.start("secret") >= 0
-    value = match.group("secret") if has_group else match.group(0)
-    return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:16]
+# Random and never leaves this process: outside this run a fingerprint says nothing about its secret.
+_RUN_SALT = os.urandom(32)
+
+
+def _private_key(lines: List[str], num: int, start: int) -> str:
+    """The key after a BEGIN header, which ends at offset `start` of line `num`: on the same line
+    (JSON, .env) or on the next ones. "" if its END is missing."""
+    body = []
+    for i in range(num - 1, len(lines)):
+        stop = lines[i].find("-----", start)
+        if stop >= 0:
+            body.append(lines[i][start:stop])
+            return "".join(body) if lines[i].startswith("-----END", stop) else ""
+        body.append(lines[i][start:])
+        start = 0
+    return ""
+
+
+def _fingerprint(match, lines: List[str], num: int) -> str:
+    """A hash to tell secrets apart without keeping them. The private key rules match only the
+    BEGIN header, the same in every key, so there it is the key itself that counts, without
+    spaces, line breaks or quotes. "" when that key is not whole in `lines`."""
+    secret = match.groupdict().get("secret")
+    if secret is None:
+        secret = re.sub(r"\\[nr]|\W", "", _private_key(lines, num, match.end()))
+    if not secret:
+        return ""
+    # In a file that is not UTF-8, scan_file drops the odd bytes and the history has U+FFFD instead.
+    return hmac.digest(_RUN_SALT, secret.replace("\ufffd", "").encode("utf-8"), "sha256").hex()
 
 
 # Rules that still look inside commented lines (a secret in a comment is still leaked).
@@ -204,7 +227,7 @@ def _is_comment_line(line: str, ext: str = "") -> bool:
     return s.startswith(_COMMENT_START) or (ext in _DASH_COMMENT_EXTS and s.startswith("--"))
 
 
-def _scan_lines(lines: Iterable[str], ext: str, path: str) -> List[Finding]:
+def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
     findings: List[Finding] = []
     for num, line in enumerate(lines, 1):
         silenced = _silenced(line)
@@ -222,7 +245,7 @@ def _scan_lines(lines: Iterable[str], ext: str, path: str) -> List[Finding]:
                 snippet = _secret_snippet(rule, match) if rule.secret else line.strip()[:120]
                 findings.append(Finding(rule.id, rule.name, rule.severity, rule.cwe,
                                         path, num, snippet, rule.fix, match.start() + 1,
-                                        _fingerprint(rule, match) if rule.secret else ""))
+                                        _fingerprint(match, lines, num) if rule.secret else ""))
     return findings
 
 
