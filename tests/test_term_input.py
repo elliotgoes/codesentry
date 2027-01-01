@@ -101,9 +101,13 @@ def test_real_terminal_reads_keys_and_clicks():
     os.write(master, b"\x1b[<0;4;3M")           # a click on the hot line
     wait_for(b"\x1b[?1000h", 2)
     os.write(master, b"\r")                     # Enter
-    proc.wait(timeout=20)
     import select
-    while select.select([master], [], [], 0.5)[0]:           # whatever is left after the child exits
+    deadline = time.time() + 20
+    while time.time() < deadline:            # read until the end: on macOS the child only exits once its output is read
+        if not select.select([master], [], [], 0.5)[0]:
+            if proc.poll() is not None:
+                break
+            continue
         try:
             chunk = os.read(master, 4096)
         except OSError:
@@ -111,4 +115,5 @@ def test_real_terminal_reads_keys_and_clicks():
         if not chunk:
             break
         out += chunk
+    proc.wait(timeout=20)
     assert b"GOT 'q' 'x' ''" in out
