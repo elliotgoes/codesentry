@@ -1,5 +1,5 @@
 # test_php_ruby_secrets.py
-# CS-SEC-023: secrets in PHP arrays, define() calls and Ruby hash rockets.
+# CS-SEC-024: secrets in PHP arrays, define() calls and Ruby hash rockets.
 # Every secret here is invented. The harmless lines follow real code: Laravel,
 # Symfony, WordPress, Snipe-IT, BookStack, Zen Cart, Braintree, Rails gems.
 
@@ -10,7 +10,7 @@ import pytest
 from codesentry.cli_main import main
 from codesentry.scan_engine import scan_file
 
-RULE = "CS-SEC-023"
+RULE = "CS-SEC-024"
 SECRET = "Sup3rS3cretPw99"
 WP_SALT = "k7#Wq 2(pT}m9|Xv<4&Zs^Lr8*Yd+f5_Gn;B1~Hc]Jt aE=0u{Qz3@Ki%V6x$R/w"
 

@@ -51,7 +51,7 @@ make_rule = _r  # public name for the extra rule packs
 _KEYWORD = r"(?i:password|passwd|pwd|senha|secret|api[_-]?key|token|auth)"
 _PASS = r"(?<!(?i:by))(?<!(?i:by[_-]))(?i:pass)(?!\w)"
 
-# The key of a hardcoded secret (CS-SEC-007 and CS-SEC-023). It may be quoted
+# The key of a hardcoded secret (CS-SEC-007 and CS-SEC-024). It may be quoted
 # ({"password": ...}), prefixed (DB_PASSWORD, client_secret, x-api-key) or
 # camelCase (clientSecret); the keyword must start the key or follow "_", "-"
 # or a lower-to-upper case change. The bounded repeats keep the scan linear on

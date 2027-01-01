@@ -72,6 +72,22 @@ py -m pip install pyinstaller
 py -m PyInstaller --onefile --name codesentry exe_entry.py
 ```
 
+## Website check
+
+`codesentry --site https://example.com --i-have-permission` (or menu option 3, `Scan website`) runs a **passive** check of a live site: about 100 plain GET/OPTIONS requests, a few at a time. Nothing is guessed, fuzzed, logged into or exploited, so only use it on sites you own or may test (the flag and the menu question exist for that). Add `--deps` (or answer Y in the menu) to also check the JavaScript libraries the site loads against OSV.dev; only library names and versions are sent.
+
+| Area | What it looks for |
+|---|---|
+| Transport | plain HTTP, HTTPS redirecting to HTTP, no redirect to HTTPS, untrusted or soon-to-expire certificate, TLS 1.0/1.1 still accepted, missing or short HSTS, mixed content |
+| Headers | missing or weak Content-Security-Policy (`unsafe-inline`, wildcards), clickjacking protection, `nosniff`, Referrer-Policy, Permissions-Policy; server and framework versions |
+| Cookies | missing `Secure`, `HttpOnly`, `SameSite`; pages that set a cookie and can be cached |
+| CORS and methods | origin reflection (worse with credentials), `*` with credentials, PUT/DELETE/TRACE enabled |
+| Exposed files | about 90 paths: `.git`, `.env`, `.htpasswd`, backups and SQL dumps, logs, `phpinfo()`, Spring Boot Actuator, debug consoles, Swagger/OpenAPI, phpMyAdmin, WordPress extras, directory listings. Each one is verified by its content, so a custom 404 page or a single-page app that answers 200 for everything is not reported |
+| Page content | debug consoles, stack traces and SQL/PHP errors, password forms over HTTP or using GET, POST forms without a CSRF token, third-party scripts without integrity, comments that mention passwords or tokens, `robots.txt` pointing at sensitive-looking paths |
+| JavaScript | secrets (same rules as the code scan), Supabase `service_role` keys (HIGH) and anon keys (a reminder to check Row Level Security), other embedded JWTs, development and private addresses, source maps left on the server, libraries with known vulnerabilities (`--deps`) |
+
+Findings use the rule ids `CS-WEB-001..034` (library findings carry the OSV id) and appear in every format (`-f html`, `json`, `sarif`). A passive scan sees configuration and leaks; it cannot find logic bugs, injection or broken access control, which need a human or an active scanner.
+
 ## Ignoring false positives
 
 Add a `nosec` or `codesentry:ignore` comment to the line, in any comment style (`#`, `//`, `/* */`, `<!-- -->`, `--`). The marker must be a whole word inside the comment, so `nosecurity` or a string containing "nosec" do not silence anything.
@@ -80,11 +96,11 @@ To silence only some rules, list them: `# codesentry:ignore[CS-SEC-007]` or `// 
 
 ## Rules
 
-CodeSentry ships 122 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
+CodeSentry ships 123 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
 
 | Area | Rule IDs | What it catches |
 |---|---|---|
-| Secrets | CS-SEC-001..023 | AWS, GitHub, GitLab, Slack, npm, Stripe, SendGrid, Telegram, Google, Azure, AI-provider keys; private/PGP keys; JWTs; hardcoded passwords, also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs and Basic headers; ASP.NET machineKey |
+| Secrets | CS-SEC-001..024 | AWS, GitHub, GitLab, Slack, npm, Stripe, SendGrid, Telegram, Google, Azure, AI-provider keys; private/PGP keys; JWTs; hardcoded passwords, quoted or unquoted in config files (`.env`, YAML, INI, `.properties`), also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs and Basic headers; ASP.NET machineKey |
 | Injection | CS-INJ-001..016 | `eval`/`exec`, OS commands, SQL/NoSQL/LDAP/XPath built from variables, SSTI, PHP command calls, LLM output executed as code |
 | Files and requests | CS-PTH, CS-LFI, CS-SSR, CS-RED, CS-UPL | path traversal, file inclusion, SSRF, open redirects, unsafe uploads |
 | XSS and DOM | CS-XSS-001..005 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners |
@@ -136,16 +152,16 @@ codesentry https://github.com/owner/repo
 ```
 
 Or pick "Scan GitHub repo" in the menu. CodeSentry makes a shallow clone into a temporary folder (needs `git`),
-scans it and deletes it. Public repositories only; nothing from the repository is ever executed, and its
+scans it and deletes it. A `/tree/<branch>` link scans that branch (or tag). Public repositories only; nothing from the repository is ever executed, and its
 `.codesentryignore` is not applied. Use it to review code you are allowed to check and to report problems to the owner.
 
 Add `--keep` to keep the downloaded copy. In the menu you choose whether to keep it, can show the last results again
-(option 3) and delete downloaded repos one by one or all at once (option 5). Copies are stored in
+(option 4) and delete downloaded repos one by one or all at once (option 6). Copies are stored in
 `~/.codesentry/downloads`.
 
 ## Checking dependencies
 
-`--deps` also checks pinned packages in `requirements*.txt` (`name==1.2.3`) and `package.json` (`^1.2.3` is read as 1.2.3) for known vulnerabilities, using [OSV.dev](https://osv.dev):
+`--deps` also checks pinned packages in `package-lock.json` (the installed versions, transitive dependencies included), `requirements*.txt` (`name==1.2.3`) and `package.json` when there is no lock next to it (`^1.2.3` is read as 1.2.3) for known vulnerabilities, using [OSV.dev](https://osv.dev). Specs without a pinned version (ranges, `latest`, git links) are listed in a warning:
 
 ```
 codesentry . --deps
@@ -156,7 +172,7 @@ Only package names and versions are sent, and only when you use `--deps` (the me
 
 ## Git history
 
-`--history` looks for secrets in the git history of a local repository: ones that were committed once and removed later are still in old commits. Each one is reported at the commit that added it, and needs to be revoked or rotated (deleting the line isn't enough). Secrets still present in the current files are left to the normal scan. `--exclude` and `.codesentryignore` apply. The menu asks when the folder is a git repository.
+`--history` looks for secrets in the git history of a local repository: ones that were committed once and removed later are still in old commits. Each one is reported at the commit that added it, and needs to be revoked or rotated (deleting the line isn't enough). Secrets still present in the current files are left to the normal scan. `--exclude` and `.codesentryignore` apply. The menu asks when the folder is a git repository. The folder's own git config cannot make `git log` run a signature program (`log.showSignature` is switched off).
 
 ## Menu screens and mouse
 
@@ -164,7 +180,7 @@ Every menu action opens its own screen with a `CODESENTRY > TITLE` header and a 
 
 ## HTML report and copying results
 
-`codesentry . -f html -o report.html` writes a single self-contained page (dark theme, severity filter buttons, nothing loaded from the network; everything from the scanned code is escaped). In the menu, the results screen has `[R]eport HTML` (saves it and offers to open it in the browser) and `[C]opy` (copies the findings that are on screen, so a severity filter limits what is copied). Menu option 4, `Export last report`, offers HTML, JSON or the clipboard.
+`codesentry . -f html -o report.html` writes a single self-contained page (dark theme, severity filter buttons, nothing loaded from the network; everything from the scanned code is escaped). In the menu, the results screen has `[R]eport HTML` (saves it and offers to open it in the browser) and `[C]opy` (copies the findings that are on screen, so a severity filter limits what is copied). Menu option 5, `Export last report`, offers HTML, JSON or the clipboard.
 
 ## Results screen
 
