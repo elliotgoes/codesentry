@@ -76,6 +76,15 @@ CASES = [
     ("CS-SES-002", "a.py", "r.set_cookie('s', v, secure=False)\n", "r.set_cookie('s', v, secure=True); Client(h, secure=False)\n"),
     ("CS-GQL-001", "a.js", "new ApolloServer({introspection: true})\n", "new ApolloServer({introspection: false})\n"),
     ("CS-PRO-001", "a.js", "_.merge(cfg, req.body)\n", "_.merge(cfg, defaults)\n"),
+    ("CS-PUB-001", "a.ts", "const k = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY\n", "const k = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY\n"),
+    ("CS-PUB-001", "b.ts", "call(import.meta.env.VITE_OPENAI_API_KEY)\n", "call(import.meta.env.VITE_FIREBASE_API_KEY)\n"),
+    ("CS-PUB-001", "a.env", "REACT_APP_JWT_SECRET_PROD=x\n", "JWT_SECRET_PROD=x\nMY_VITE_SECRET=x\n"),
+    ("CS-PUB-001", "c.env", "VITE_AWS_SECRET_ACCESS_KEY=x\n", "VITE_SECRET_ROUTE=x\nVITE_ADMIN_USER=x\nVITE_MAPBOX_TOKEN=x\n"),
+    ("CS-PUB-001", "b.env", "PUBLIC_API_SECRET=x\n", "PUBLIC_API_URL=x\nREPUBLIC_SECRET=x\n"),
+    ("CS-PUB-001", "a.js", "const a = env.PUBLIC_API_SECRET\n", "const PUBLIC_API_SECRET = readKey()\n"),
+    ("CS-PUB-001", "a.svelte", "import { PUBLIC_API_SECRET } from '$env/static/public'\n", "import { API_SECRET } from '$env/static/private'\n"),
+    ("CS-PUB-001", "a.yml", "  VITE_ADMIN_PASSWORD: ${{ secrets.ADMIN }}\n", "  VITE_PASSWORD_REQUIRED: true\n  VITE_SHOW_PASSWORD: true\n"),
+    ("CS-PUB-001", "Dockerfile", "ARG EXPO_PUBLIC_WALLET_PRIVATE_KEY\n", "ARG EXPO_PUBLIC_KEY\nARG VITE_SECRETSTORE_REPO\n"),
     ("CS-LLM-001", "a.ts", "new OpenAI({dangerouslyAllowBrowser: true})\n", "new OpenAI()\n"),
     # ---- JWT / crypto
     ("CS-JWT-001", "a.py", "jwt.decode(t, options={'verify_signature': False})\n", "jwt.decode(t, key, algorithms=['HS256'])\n"),
@@ -173,6 +182,21 @@ def test_secret_in_new_rule_is_masked(tmp_path):
     line = _tok('k = "sk_', 'live_', A[:26], '"\n')
     [hit] = _hits(tmp_path, "a.py", line, "CS-SEC-009")
     assert hit.snippet.count("****") == 1 and A[:26] not in hit.snippet
+
+
+@pytest.mark.parametrize("line,shown", [
+    ("VITE_ADMIN_PASSWORD=abc", "VITE_ADMIN_PASSWORD=****"),                     # too short for the secret rules
+    ('VITE_ADMIN_PASSWORD="a b $c"', 'VITE_ADMIN_PASSWORD="****"'),
+    ("VITE_X_SECRET: '$ec1'", "VITE_X_SECRET: '****'"),
+    ("VITE_X_SECRET=${X_SECRET}", "VITE_X_SECRET=${X_SECRET}"),                 # another variable, not a value
+    ("VITE_X_SECRET: ${{ secrets.X }}", "VITE_X_SECRET: ${{ secrets.X }}"),
+    ('VITE_X_SECRET="$X_SECRET"', 'VITE_X_SECRET="$X_SECRET"'),
+    ("VITE_X_SECRET: process.env.X,", "VITE_X_SECRET: process.env.X,"),
+    ("readonly VITE_X_SECRET: string", "readonly VITE_X_SECRET: string"),
+])
+def test_browser_secret_hides_the_value_next_to_the_name(tmp_path, line, shown):
+    [hit] = _hits(tmp_path, "a.yml", line + "\n", "CS-PUB-001")
+    assert hit.snippet == shown
 
 
 # Rules that existed before the extra packs (kept so the coverage check above stays meaningful).

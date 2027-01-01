@@ -15,6 +15,24 @@ CODE_CFG = CODE_EXTS | CONFIG_EXTS
 REQ = r"(?:request|req)\.(?:args|query|GET|POST|form|json|body|params|values|cookies)"
 _SECRET_NAME = r"(?i)(?:token|password|passwd|secret|nonce|csrf|session|otp|api_?key)\w{0,40}\s*[:=]"
 _SECRET_BEFORE = re.compile(_SECRET_NAME)
+# What each framework writes into the JavaScript that it sends to the visitor: every variable whose name
+# starts like this. PUBLIC_ (SvelteKit, Astro) is a common word, so it must be read from "env" or be set
+# as in a .env file.
+_IN_BROWSER = (r"(?:(?<![A-Za-z0-9_])(?:(?:NEXT|NUXT|EXPO|PLASMO)_PUBLIC|VITE|(?:REACT|VUE|NG|PREACT)_APP|GATSBY|STORYBOOK)_"
+               r"|(?:(?<=\benv\.)|^(?:export |ARG |ENV )?(?=\w+=)|(?<![A-Za-z0-9_])(?=[^\n]{0,200}\$env/static/public))PUBLIC_)")
+# Names that only the server may know. Not among them: API_KEY, TOKEN, ANON_KEY, PUBLISHABLE_KEY or
+# SITE_KEY, because Firebase, Mapbox, Supabase, Stripe and reCAPTCHA give those to the browser on purpose.
+_SERVER_ONLY = (r"(?:SECRET(?:_(?:[A-Z0-9]+_){0,2}(?:KEY|TOKEN|VALUE|CODE))?|SERVICE_ROLE(?:_\w+)?|SUPABASE_SERVICE_KEY|PRIVATE_(?:\w+_)?KEY"
+                r"|(?:ENCRYPTION|ADMIN|MASTER)(?:_API)?_KEY|PASSWORD|PASSWD|PASS|PWD|MNEMONIC|SEED_PHRASE"
+                r"|(?:MONGO(?:DB)?|POSTGRES\w*)_UR[IL]|(?:GITHUB|ADMIN)_(?:ACCESS_|API_)?TOKEN|TWILIO_AUTH_TOKEN"
+                r"|(?:OPENAI|ANTHROPIC|CLAUDE|GEMINI|GROQ|MISTRAL|DEEPSEEK|COHERE|OPENROUTER|PERPLEXITY|HUGGING_?FACE|HF"
+                r"|REPLICATE|ELEVENLABS|RESEND|SENDGRID|MAILGUN)(?:_API)?_(?:KEY|TOKEN))"
+                r"(?:_(?:PROD|PRODUCTION|DEV|DEVELOPMENT|STAGING|TEST|LIVE|LOCAL|\d+))?(?![A-Za-z0-9_])")
+# The value, to hide it. Another variable, code or a type (`readonly VITE_X_SECRET: string`) stays in sight.
+_VALUE = (r"(?:['\"]?\s*[:=]\s*['\"]?(?P<secret>(?<=['\"])(?!\$\{|\$[A-Z_]+\b|\{\{|<)[^'\"\n]+"
+          r"|(?<!['\"])(?!\$\{|\$[A-Z_]+\b|[{(\[<]|(?:process|import|JSON|env|z)\.|string\b)[^\s'\",;]+))?")
+# A page or a switch about the password: VITE_RESET_PASSWORD, VITE_SHOW_PASSWORD, REACT_APP_NOT_SECRET.
+_ABOUT_SECRET = re.compile(r"(?:RESET|FORGOT|CHANGE|UPDATE|SHOW|HIDE|USE|HAS|IS|NO|NOT|ENABLE|DISABLE|REQUIRE|ALLOW|BY)_$")
 
 CODE_RULES = [
     _r("CS-INJ-016", "SQL with an interpolated variable", "HIGH", "CWE-89",
@@ -131,6 +149,13 @@ CODE_RULES = [
     _r("CS-LLM-001", "LLM API key exposed to the browser", "MEDIUM", "CWE-798",
        r"\bdangerouslyAllowBrowser\s*:\s*true",
        "Call the provider from your backend; never ship the key to the client.", exts=WEB),
+    _r("CS-PUB-001", "Secret in a variable that goes to the browser", "HIGH", "CWE-200",
+       _IN_BROWSER + r"(?P<name>\w{0,60}?(?<![A-Za-z0-9]))" + _SERVER_ONLY
+       + _VALUE,
+       "The prefix of the name puts its value in the JavaScript every visitor downloads. Rename it, read it "
+       "only on the server, and change the secret if the site was ever built with it.",
+       exts=CODE_CFG | WEB | frozenset({".dockerfile"}),
+       check=lambda m: not _ABOUT_SECRET.search(m.group("name"))),
     # ------------------------------------------------------------ auth / JWT
     _r("CS-JWT-001", "JWT signature not verified / 'none' allowed", "HIGH", "CWE-347",
        r"algorithms?\s*[:=]\s*\[[^\]]*[\"'](?i:none)[\"']|verify_signature[\"']?\s*[:=]\s*False|jwt\.decode\([^)]*verify\s*=\s*False",

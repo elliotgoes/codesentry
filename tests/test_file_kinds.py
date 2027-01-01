@@ -39,7 +39,7 @@ def test_only_secret_rules_apply_where_there_are_no_others(tmp_path, name):
 
 def test_same_language_under_another_extension():
     for name, kind in (("next.config.mjs", ".js"), ("a.cjs", ".js"), ("a.mts", ".ts"), ("x.bats", ".sh"),
-                       ("run.PYW", ".py"), ("index.phtml", ".php"), ("a.markdown", ".md"), ("a.htm", ".html"),
+                       ("run.PYW", ".py"), ("index.phtml", ".php"), ("Card.astro", ".svelte"), ("a.markdown", ".md"), ("a.htm", ".html"),
                        ("settings.py.dist", ".py"), ("docker-compose.yml.old", ".yml"),
                        ("Dockerfile.j2", ".dockerfile"), ("notes.old", ".old"), ("tool.example", ".example"),
                        ("v1.2.sample", ".sample"), ("id_rsa.bak", ".key")):

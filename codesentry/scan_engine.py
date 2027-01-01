@@ -35,7 +35,7 @@ SCAN_EXTS = CODE_EXTS | CONFIG_EXTS | SECRET_EXTS | {".html", ".md", ".txt"}
 # The same language under another extension.
 _SAME_AS = {".mjs": ".js", ".cjs": ".js", ".mts": ".ts", ".cts": ".ts", ".pyw": ".py", ".phtml": ".php",
             ".bash": ".sh", ".zsh": ".sh", ".ksh": ".sh", ".bats": ".sh",
-            ".htm": ".html", ".markdown": ".md", ".mdx": ".md"}
+            ".astro": ".svelte", ".htm": ".html", ".markdown": ".md", ".mdx": ".md"}
 # A copy of another file: config.yml.example and wp-config.php.bak go by what comes before.
 _COPIES = frozenset({".example", ".sample", ".dist", ".template", ".tmpl", ".tpl", ".j2",
                      ".bak", ".old", ".orig", ".save"})
@@ -266,9 +266,11 @@ def _secret_span(match) -> Tuple[int, int]:
 
 def _secrets_in(found) -> List[Tuple[int, int, int]]:
     """(start, end, characters to reveal) of every secret of one line, in order. Secrets that overlap
-    become one, and it only keeps a public prefix if all of them start and end together."""
+    become one, and it only keeps a public prefix if all of them start and end together. A rule that
+    is not about the value itself can still have a `secret` group: what its line must not show."""
     spans: List[Tuple[int, int, int]] = []
-    for a, b, reveal in sorted((*_secret_span(m), rule.reveal) for rule, m in found if rule.secret):
+    for a, b, reveal in sorted((*_secret_span(m), rule.reveal) for rule, m in found
+                               if rule.secret or m.groupdict().get("secret")):
         if spans and a < spans[-1][1]:
             x, y, r = spans[-1]
             spans[-1] = (x, max(y, b), max(r, reveal) if (x, y) == (a, b) else 0)
