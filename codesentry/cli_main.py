@@ -137,7 +137,8 @@ def main(argv=None) -> int:
                 warnings.append(f"{p} is not the root of a git repository, history skipped")
                 continue
             try:
-                findings += scan_history(p, findings, args.min_severity, args.exclude)
+                # What a comment in the file ignores is known too: nobody can add the comment to an old commit.
+                findings += scan_history(p, findings + [i.finding for i in ignored], args.min_severity, args.exclude)
             except HistoryError as exc:
                 warnings.append(f"{p}: {exc}")
     for link in links:

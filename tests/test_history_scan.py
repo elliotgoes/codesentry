@@ -195,6 +195,20 @@ def test_cli_and_menu_report_a_rotated_secret(empty, capsys):
         assert out.count("(commit ") == 1 and old in out
 
 
+def test_secret_that_a_comment_ignores_in_the_file_is_ignored_in_the_history(empty, capsys):
+    """The comment usually comes in a later commit, and the older ones can't be edited."""
+    _commit(empty, "config.py", 'password = "hunter2hunter2"\n')
+    _commit(empty, "config.py", 'password = "hunter2hunter2"  # codesentry:ignore key of a test server\n')
+    lines = []
+    run_menu(_feed(["1", str(empty), "", "b", "7"]), lines.append)
+    assert main([str(empty), "--history"]) == 0
+    for out in (capsys.readouterr().out, "\n".join(lines)):
+        assert "(commit " not in out and "Ignored by comments in the code: 1" in out
+    _commit(empty, "config.py", 'password = "OutraSenha#2025"  # codesentry:ignore\n')
+    assert main([str(empty), "--history"]) == 1                       # the old one is not in the file any more
+    assert capsys.readouterr().out.count("(commit ") == 1
+
+
 @pytest.mark.parametrize("before, after", [
     ('password = "hunter2hunter2"\n', "DB_PASSWORD = 'hunter2hunter2'  # prod\n"),
     ("DEBUG = 1\n", 'senha = "canção#2025"\n'.encode("latin-1")),

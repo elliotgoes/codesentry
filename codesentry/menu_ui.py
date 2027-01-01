@@ -367,7 +367,7 @@ def _scan_local(ui: _Ui):
             notes.append(f"Dependency check failed: {exc}")
     if history:
         try:
-            found += scan_history(path, found)
+            found += scan_history(path, found + [i.finding for i in ignored])
         except HistoryError as exc:
             notes.append(f"History scan failed: {exc}")
     return _sorted(found), skipped, notes
