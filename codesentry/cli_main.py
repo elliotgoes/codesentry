@@ -70,6 +70,11 @@ def _utf8_output() -> None:
             pass
 
 
+def _output_error(path: str, reason) -> int:
+    print(f"codesentry: could not write {path}: {reason}", file=sys.stderr)
+    return 2
+
+
 def main(argv=None) -> int:
     _utf8_output()
     parser = build_parser()
@@ -92,6 +97,11 @@ def main(argv=None) -> int:
     if missing:
         print(f"Path not found: {', '.join(missing)}", file=sys.stderr)
         return 2
+    if args.output:  # checked before the scan, which can take a while
+        if os.path.isdir(args.output):
+            return _output_error(args.output, "it is a folder")
+        if not os.path.isdir(os.path.dirname(args.output) or "."):
+            return _output_error(args.output, "folder not found")
 
     skipped = []
     findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped) if local else []
@@ -142,8 +152,11 @@ def main(argv=None) -> int:
         report = as_text(findings)
 
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(report + "\n")
+        try:
+            with open(args.output, "w", encoding="utf-8") as fh:
+                fh.write(report + "\n")
+        except OSError as exc:
+            return _output_error(args.output, exc.strerror or exc)
     else:
         print(report)
 
