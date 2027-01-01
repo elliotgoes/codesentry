@@ -6,7 +6,8 @@ import sys
 import argparse
 
 from . import __version__
-from .scan_engine import scan, by_importance, MAX_FILE_BYTES
+from .scan_engine import scan, by_importance, use_salt, MAX_FILE_BYTES
+from .baseline import read_baseline, write_baseline, compare, BaselineError
 from .report_output import as_text, as_json, as_sarif, as_html, ignored_summary
 from .rules_db import SEVERITY_ORDER
 from .deps_check import check_deps, find_manifests, not_checked_warning, DepsError
@@ -39,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB",
                    help="glob to skip (repeatable), relative to the scanned folder or a "
                         "file/folder name; '**' crosses folders, e.g. --exclude 'tests/*'")
+    known = p.add_mutually_exclusive_group()
+    known.add_argument("--baseline", metavar="FILE",
+                       help="leave out the findings accepted in this file and report only the new ones")
+    known.add_argument("--write-baseline", metavar="FILE",
+                       help="accept every finding of this run and write them to this file (secrets stay masked)")
     p.add_argument("--max-file-size", type=_file_size, default=MAX_FILE_BYTES, metavar="BYTES",
                    help=f"skip files larger than this and list them on stderr "
                         f"(default: {MAX_FILE_BYTES}; 0 = no limit)")
@@ -100,11 +106,19 @@ def main(argv=None) -> int:
     if missing:
         print(f"Path not found: {', '.join(missing)}", file=sys.stderr)
         return 2
-    if args.output:  # checked before the scan, which can take a while
-        if os.path.isdir(args.output):
-            return _output_error(args.output, "it is a folder")
-        if not os.path.isdir(os.path.dirname(args.output) or "."):
-            return _output_error(args.output, "folder not found")
+    for target in filter(None, (args.output, args.write_baseline)):  # checked before the scan, which can take a while
+        if os.path.isdir(target):
+            return _output_error(target, "it is a folder")
+        if not os.path.isdir(os.path.dirname(target) or "."):
+            return _output_error(target, "folder not found")
+    baseline = args.baseline or args.write_baseline
+    # A baseline that is written again keeps its salt, so only what changed shows up in its diff.
+    if args.baseline or (args.write_baseline and os.path.exists(args.write_baseline)):
+        try:
+            use_salt(read_baseline(baseline)[0])
+        except BaselineError as exc:
+            print(f"codesentry: {exc}", file=sys.stderr)
+            return 2
 
     skipped, ignored = [], []
     findings = scan(local, args.exclude, args.min_severity, args.max_file_size, skipped, ignored=ignored) if local else []
@@ -142,21 +156,34 @@ def main(argv=None) -> int:
     sure = SEVERITY_ORDER[args.min_confidence]
     findings = sorted((f for f in findings if SEVERITY_ORDER[f.confidence] >= sure), key=by_importance)
     ignored = [i for i in ignored if SEVERITY_ORDER[i.finding.confidence] >= sure]
+    notes = [ignored_summary(ignored)] if ignored else []
+    if baseline:
+        try:
+            if args.write_baseline:
+                write_baseline(baseline, findings)
+            findings, accepted, gone = compare(baseline, findings)
+        except BaselineError as exc:
+            print(f"codesentry: {exc}", file=sys.stderr)
+            return 2
+        notes.append(f"Accepted in {baseline}: {accepted}")
+        if gone:
+            warnings.append(f"{gone} of the findings accepted in {baseline} did not come up now. If they were "
+                            "fixed, write it again: until then they stay accepted if they come back")
     for w in warnings:
         print(f"codesentry: {w}", file=sys.stderr)
     for s in skipped:
         print(f"codesentry: skipped {s.file}: {s.reason}", file=sys.stderr)
-    if ignored and args.format != "text":  # the text report says it
-        print(f"codesentry: {ignored_summary(ignored)}", file=sys.stderr)
+    for note in notes if args.format != "text" else ():  # the text report says it
+        print(f"codesentry: {note}", file=sys.stderr)
 
     if args.format == "json":
         report = as_json(findings)
     elif args.format == "html":
-        report = as_html(findings, __version__, skipped, ignored=ignored)
+        report = as_html(findings, __version__, skipped, notes=notes, ignored=ignored)
     elif args.format == "sarif":
         report = as_sarif(findings, __version__, skipped)
     else:
-        report = as_text(findings, ignored)
+        report = as_text(findings, notes)
 
     if args.output:
         try:

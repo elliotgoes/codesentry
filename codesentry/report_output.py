@@ -20,10 +20,10 @@ def ignored_summary(ignored: Sequence[Ignored]) -> str:
     return f"Ignored by comments in the code: {len(ignored)}" + (f" ({bare} without a reason)" if bare else "")
 
 
-def as_text(findings: List[Finding], ignored: Sequence[Ignored] = ()) -> str:
-    silenced = ignored_summary(ignored)
+def as_text(findings: List[Finding], notes: Sequence[str] = ()) -> str:
+    """`notes`: lines for the end, about what is not in the list."""
     if not findings:
-        return "No issues found." + (f"\n{silenced}" if silenced else "")
+        return "\n".join(["No issues found.", *notes])
     out = []
     for f in findings:
         out.append(f"[{f.severity}] {f.rule_id} {f.file}:{f.line}")
@@ -33,9 +33,7 @@ def as_text(findings: List[Finding], ignored: Sequence[Ignored] = ()) -> str:
     counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITY_ORDER}
     out.append(f"\nTotal: {len(findings)} | HIGH: {counts['HIGH']} | "
                f"MEDIUM: {counts['MEDIUM']} | LOW: {counts['LOW']}")
-    if silenced:
-        out.append(silenced)
-    return "\n".join(out)
+    return "\n".join(out + list(notes))
 
 
 def as_json(findings: List[Finding]) -> str:
@@ -120,7 +118,7 @@ _CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline
 
 
 def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile] = (),
-            generated: str = "", ignored: Sequence[Ignored] = ()) -> str:
+            generated: str = "", notes: Sequence[str] = (), ignored: Sequence[Ignored] = ()) -> str:
     """One self-contained page (no external files, no network). Everything that comes from the
     scanned code is escaped."""
     esc = html.escape
@@ -139,13 +137,14 @@ def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile
             f'<pre>{esc(f.snippet)}</pre>'
             f'<div class="fix">fix: {esc(f.fix)}</div></article>')
     body = "\n".join(cards) if cards else '<p class="ok">No issues found.</p>'
-    notes = "".join(f'<div>skipped {esc(s.file)}: {esc(s.reason)}</div>' for s in skipped)
+    foot = [f"<div>{esc(note)}</div>" for note in notes]
+    foot += [f"<div>skipped {esc(s.file)}: {esc(s.reason)}</div>" for s in skipped]
     if ignored:
         rows = "".join(f"<div>{esc(i.finding.rule_id)} {esc(i.finding.file)}:{i.finding.line}"
                        + (f" until {esc(i.until)}" if i.until else "") + f": {esc(i.reason or 'no reason given')}</div>"
                        for i in ignored)
-        notes += f"<details><summary>{esc(ignored_summary(ignored))}</summary>{rows}</details>"
-    note_block = f'<div class="note">{notes}</div>' if notes else ""
+        foot.append(f"<details><summary>What the comments ignore</summary>{rows}</details>")
+    note_block = f'<div class="note">{"".join(foot)}</div>' if foot else ""
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

@@ -312,8 +312,19 @@ def _hide(line: str, start: int, end: int, secrets: List[Tuple[int, int, int]]) 
     return "".join(out) + line[at:end]
 
 
-# Random and never leaves this process: outside this run a fingerprint says nothing about its secret.
+# Random, so outside this run a fingerprint says nothing about its secret. It only leaves the process in
+# a baseline (--write-baseline), which keeps a small part of each fingerprint and needs the same salt later.
 _RUN_SALT = os.urandom(32)
+
+
+def run_salt() -> bytes:
+    return _RUN_SALT
+
+
+def use_salt(salt: bytes) -> None:
+    """To be called before the scan: fingerprints of two salts do not compare."""
+    global _RUN_SALT
+    _RUN_SALT = salt
 
 
 def _private_key(lines: List[str], num: int, start: int) -> str:

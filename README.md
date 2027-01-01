@@ -40,6 +40,8 @@ python -m codesentry .
 | `--min-confidence` | Report only what it is at least this sure of: `LOW` (default, everything), `MEDIUM` or `HIGH` |
 | `--fail-on` | Exit code 1 if a finding at/above this level exists (default `HIGH`) |
 | `-e, --exclude` | Glob to skip, repeatable. Matched against the path relative to the scanned folder (`tests/*`, `sub/**`, `**/fixtures/*`) and against the file or folder name (`*.min.js`, `tests`) |
+| `--write-baseline` | Accept every finding of this run and write them to this file |
+| `--baseline` | Leave out the findings accepted in this file, and report only the new ones |
 | `--max-file-size` | Skip files larger than this many bytes (default `1000000`, `0` = no limit). Skipped files are listed on stderr and, in SARIF, under `invocations` |
 | `-o, --output` | Write the report to a file |
 
@@ -115,6 +117,19 @@ token = "..."
 ```
 
 `codesentry:ignore` can sit at the end of the line or, as here, alone on the line before (`nosec` only at the end). The report counts what comments silence, and how many of them give no reason.
+
+## Starting in an existing project
+
+The first scan of an old project can bring hundreds of findings. Accept the ones that are there today and, from then on, see only the new ones:
+
+```bash
+codesentry . --write-baseline .codesentry-baseline
+codesentry . --baseline .codesentry-baseline
+```
+
+Commit the file, so the CI uses it too. It lists the rule, the path and the masked line of each finding, so a review can see what was accepted. A finding stays accepted when its line moves. It is new again when the line, the secret in it or the path of the file changes, and when the same line shows up once more.
+
+The file never holds a secret: only 16 bits of its salted hash, enough to notice that it changed and too few to confirm a guess. Fix the accepted ones over time and write the file again. Keep its name without an extension, or a scan without `--baseline` will read the lines in it as code.
 
 ## Which files are scanned
 

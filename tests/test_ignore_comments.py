@@ -8,7 +8,7 @@ import pytest
 
 from codesentry import scan_engine
 from codesentry.cli_main import main
-from codesentry.report_output import as_html, as_text
+from codesentry.report_output import as_html, as_text, ignored_summary
 from codesentry.scan_engine import scan
 
 LINE = "password = 'Xk9mQ2pLw8Zt'"
@@ -100,10 +100,10 @@ def test_the_line_below_is_not_silenced_by_a_comment_at_the_end_of_this_one(tmp_
 def test_reports_count_what_was_silenced(tmp_path, capsys):
     found, ignored = _scan(tmp_path, f"{LINE}  # codesentry:ignore until=2027-06-01 <b>old</b>\n{LINE}  # nosec\n")
     line = "Ignored by comments in the code: 2 (1 without a reason)"
-    assert as_text(found, ignored) == f"No issues found.\n{line}"
+    assert ignored_summary(ignored) == line and as_text(found, [line]) == f"No issues found.\n{line}"
     page = as_html(found, "1", ignored=ignored)
-    assert line in page and "until 2027-06-01" in page and "&lt;b&gt;old" in page and "<b>old" not in page
-    assert as_text([]) == "No issues found." and "Ignored" not in as_html([], "1")
+    assert "until 2027-06-01" in page and "&lt;b&gt;old" in page and "<b>old" not in page
+    assert as_text([]) == "No issues found." and "ignore" not in as_html([], "1")
 
     assert main([str(tmp_path)]) == 0
     out = capsys.readouterr()
@@ -111,6 +111,8 @@ def test_reports_count_what_was_silenced(tmp_path, capsys):
     assert main([str(tmp_path), "-f", "json"]) == 0
     out = capsys.readouterr()
     assert out.out.strip() == "[]" and line in out.err
+    assert main([str(tmp_path), "-f", "html"]) == 0
+    assert line in capsys.readouterr().out
     assert main([str(tmp_path), "-f", "json", "--min-severity", "HIGH", "--min-confidence", "HIGH"]) == 0
     assert line in capsys.readouterr().err
 
