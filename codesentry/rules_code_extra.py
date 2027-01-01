@@ -2,6 +2,8 @@
 # Extra rule pack: vulnerable code patterns (injection, XSS, SSRF, deserialization,
 # crypto, auth, XXE...). Each rule flags a line a reviewer should look at.
 
+import re
+
 from .rules_db import make_rule as _r, CODE_EXTS, CONFIG_EXTS, PY, JS, JAVA
 
 PHP = frozenset({".php"})
@@ -11,6 +13,8 @@ WEB = JS | frozenset({".vue", ".svelte", ".html", ".ejs", ".erb", ".twig", ".csh
 CODE_CFG = CODE_EXTS | CONFIG_EXTS
 # User-controlled input in the common frameworks.
 REQ = r"(?:request|req)\.(?:args|query|GET|POST|form|json|body|params|values|cookies)"
+_SECRET_NAME = r"(?i)(?:token|password|passwd|secret|nonce|csrf|session|otp|api_?key)\w{0,40}\s*[:=]"
+_SECRET_BEFORE = re.compile(_SECRET_NAME)
 
 CODE_RULES = [
     _r("CS-INJ-016", "SQL with an interpolated variable", "HIGH", "CWE-89",
@@ -115,7 +119,8 @@ CODE_RULES = [
        r"(?i)\b(?:session_cookie_secure|csrf_cookie_secure|session_cookie_httponly|csrf_cookie_httponly)\s*=\s*False\b",
        "Enable Secure and HttpOnly on session cookies.", exts=PY),
     _r("CS-SES-002", "Cookie option httpOnly/secure set to false", "LOW", "CWE-1004",
-       r"(?i)\bhttp_?only\s*[:=]\s*false\b|\bsecure\s*:\s*false\b",
+       r"(?i)\bhttp_?only\s*[:=]\s*false\b|\bsecure\s*:\s*false\b|\bset_cookie\s*\([^\n;]{0,300}\bsecure\s*=\s*false\b"
+       r"|(?<!connector)\.(?:set)?(?:secure|httponly)\s*\(\s*false\s*\)",       # Java; a Tomcat connector is not a cookie
        "Set httpOnly and secure to true for cookies that carry sessions.", exts=CODE_EXTS, confidence="MEDIUM"),
     _r("CS-GQL-001", "GraphQL introspection / playground enabled", "LOW", "CWE-200",
        r"\bintrospection\s*:\s*true|\bplayground\s*:\s*true|\bgraphiql\s*[:=]\s*(?:true|True)",
@@ -138,10 +143,10 @@ CODE_RULES = [
        "In jsonwebtoken, decode() skips verification; use jwt.verify() for authentication.", exts=JS, confidence="LOW"),
     # ------------------------------------------------------------ crypto / TLS
     _r("CS-CRY-004", "ECB cipher mode", "MEDIUM", "CWE-327",
-       r"\bMODE_ECB\b|Cipher\.getInstance\(\s*[\"']AES/ECB|[\"']aes-\d{3}-ecb[\"']|\bAES\.ECB\b|CipherMode\.ECB",
+       r"\bMODE_ECB\b|Cipher\.getInstance\(\s*\"AES(?:/ECB|\"\s*[,)])|[\"']aes-\d{3}-ecb[\"']|\bAES\.ECB\b|CipherMode\.ECB",
        "Use an authenticated mode such as AES-GCM.", exts=CODE_EXTS),
     _r("CS-CRY-005", "Broken cipher (DES/RC4/RC2/Blowfish)", "MEDIUM", "CWE-327",
-       r"\b(?:DES|DES3|ARC4|ARC2|Blowfish|RC4)\.new\s*\(|Cipher\.getInstance\(\s*[\"'](?:DES|DESede|RC4|RC2|Blowfish)\b|createCipher(?:iv)?\s*\(\s*[\"'](?:des|rc4|rc2|bf)|\bnew\s+(?:DESCryptoServiceProvider|RC2CryptoServiceProvider|TripleDESCryptoServiceProvider)\b",
+       r"\b(?:DES|DES3|ARC4|ARC2|Blowfish|RC4)\.new\s*\(|\b(?:Cipher|KeyGenerator|SecretKeyFactory)\.getInstance\(\s*\"(?:DES|DESede|RC4|ARCFOUR|RC2|Blowfish)\b|\"(?:DES|DESede|RC2|Blowfish)/\w{3,8}/\w{5,20}\"|createCipher(?:iv)?\s*\(\s*[\"'](?:des|rc4|rc2|bf)|\bnew\s+(?:DESCryptoServiceProvider|RC2CryptoServiceProvider|TripleDESCryptoServiceProvider)\b",
        "Use AES-GCM or ChaCha20-Poly1305.", exts=CODE_EXTS),
     _r("CS-CRY-006", "crypto.createCipher (no IV, deprecated)", "MEDIUM", "CWE-327",
        r"\bcrypto\.createCipher\s*\(",
@@ -150,9 +155,14 @@ CODE_RULES = [
        r"(?i)(?:hashlib\.(?:md5|sha1|sha256|sha512)|createHash\s*\(\s*[\"'](?:md5|sha1|sha256|sha512)[\"']\s*\)\s*\.update|\bmd5|\bsha1)\s*\([^;\n]{0,80}passw(?:or)?d",
        "Hash passwords with bcrypt, scrypt or Argon2.", exts=PY | JS | PHP | JAVA),
     _r("CS-CRY-008", "Predictable RNG for a token/secret", "LOW", "CWE-338",
-       r"(?i)(?:token|password|passwd|secret|nonce|csrf|session|otp|api_?key)\w{0,40}\s*[:=].*\b(?:Math\.random|mt_rand|(?<![\w.])rand|uniqid|new\s+Random)\s*\(",
+       _SECRET_NAME + r".*\b(?:Math\.random|mt_rand|(?<![\w.])rand|uniqid|new\s+(?:java\.util\.)?Random)\s*\(",
        "Use a cryptographically secure generator (crypto.randomBytes, random_bytes, SecureRandom).",
        exts=JS | PHP | JAVA, confidence="MEDIUM"),
+    _r("CS-CRY-009", "Predictable random numbers", "LOW", "CWE-338",
+       r"\bnew\s+(?:java\.util\.)?Random\s*\(|\bMath\.random\s*\(|(?<![\w.])(?:kotlin\.random\.)?Random\.next[A-Z]\w*\s*\(",
+       "Fine for games and tests. For a token, a password or a key, use java.security.SecureRandom.",
+       exts=JAVA, confidence="LOW",
+       check=lambda m: not _SECRET_BEFORE.search(m.string, max(0, m.start() - 200), m.start())),   # that is CS-CRY-008
     _r("CS-TLS-001", "TLS certificate/hostname checks disabled", "HIGH", "CWE-295",
        r"ssl\._create_unverified_context|\bCERT_NONE\b|check_hostname\s*=\s*False|NODE_TLS_REJECT_UNAUTHORIZED[\"']?\s*[\]=:]\s*[\"']?0|\bTrustAllCerts\b|ALLOW_ALL_HOSTNAME_VERIFIER|NoopHostnameVerifier|ServerCertificateValidationCallback\s*\+?=\s*\([^)]*\)\s*=>\s*true|CURLOPT_SSL_VERIFY(?:PEER|HOST)\s*,\s*(?:false|0)\b",
        "Keep verification on and trust the right CA instead of disabling checks.", exts=CODE_CFG),

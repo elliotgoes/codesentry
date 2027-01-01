@@ -341,7 +341,8 @@ RULES = [
        "Use yaml.safe_load.", exts=PY, confidence="MEDIUM"),
     # ------------------------------------------------------------ crypto / TLS
     _r("CS-CRY-001", "Weak hash (MD5/SHA-1)", "MEDIUM", "CWE-327",
-       r"hashlib\.(?:md5|sha1)\b|MessageDigest\.getInstance\(\s*\"(?:MD5|SHA-?1)\"",
+       r"hashlib\.(?:md5|sha1|new\(\s*['\"](?i:md[45]|sha-?1?)['\"])(?!\w|[^\n]{0,200}usedforsecurity\s*=\s*False)"
+       r"|MessageDigest\.getInstance\(\s*\"(?i:MD[245]|SHA-?1?)\"",
        "Use SHA-256+ (or bcrypt/argon2 for passwords).", exts=PY | JAVA, confidence="MEDIUM"),
     _r("CS-CRY-002", "TLS verification disabled", "HIGH", "CWE-295",
        r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true",

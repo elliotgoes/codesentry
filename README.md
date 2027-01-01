@@ -180,7 +180,7 @@ A local `.env` that git ignores is scanned as well. If you don't want that on yo
 
 ## Rules
 
-CodeSentry ships 190 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
+CodeSentry ships 191 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
 
 | Area | Rule IDs | What it catches |
 |---|---|---|
@@ -189,7 +189,7 @@ CodeSentry ships 190 rules. Every finding shows its rule ID, CWE and a fix sugge
 | Files and requests | CS-PTH, CS-LFI, CS-SSR, CS-RED, CS-UPL | path traversal, file inclusion, SSRF, open redirects, unsafe uploads |
 | XSS and DOM | CS-XSS-001..005 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners |
 | Web config | CS-CSR, CS-COR, CS-CFG-003/004, CS-HST, CS-SES, CS-GQL, CS-PRO | disabled CSRF, loose CORS, trust proxy, wildcard hosts, cookie flags, GraphQL introspection, prototype pollution |
-| Auth and crypto | CS-JWT, CS-CRY, CS-TLS | unverified JWTs, ECB/DES/RC4, fast password hashes, weak RNG, disabled TLS checks |
+| Auth and crypto | CS-JWT, CS-CRY, CS-TLS | unverified JWTs, MD5/SHA-1, ECB/DES/RC4, fast password hashes, predictable random numbers, disabled TLS checks |
 | Deserialization and XML | CS-DES-001..011, CS-XXE | pickle, PHP `unserialize`, Java/.NET/Ruby/Node gadgets, ViewState MAC off, XXE |
 | CI/CD | CS-CI-001..009 | untrusted GitHub context in `run:`, `pull_request_target`, `write-all`, unpinned actions, remote scripts piped to a shell |
 | Kubernetes and Docker | CS-K8S-001..007 | privileged pods, host namespaces, root, docker.sock, anonymous access |
