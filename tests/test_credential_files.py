@@ -89,6 +89,7 @@ def test_unquoted_secret_is_found_once_and_masked(tmp_path, name, line):
     ("app.yml", "  token: https://auth.internal/v1/token"),
     # the name of something, not a token
     ("ingress.yaml", "  secret: web-tls-2"),
+    ("PKG-INFO", "names of Kubernetes objects (`secret: web-tls-2`) are not"),   # the README in an installed package
     ("ingress.yaml", "  secret: quay_creds_jan_2026"),
     ("proxy.yaml", "  token: oauth2"),
     # the key only starts with the keyword

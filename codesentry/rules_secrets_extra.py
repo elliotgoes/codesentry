@@ -50,7 +50,7 @@ _LINE_END = re.compile(r"['\"]?(?:\s+[#;].*)?\s*$")
 
 def _config_secret(m: "re.Match") -> bool:
     """CS-SEC-023: an unquoted value under a secret key, unless it is clearly not a secret."""
-    key, value = m.group("key"), m.group("secret").rstrip(",;)")
+    key, value = m.group("key"), m.group("secret").rstrip(",;)`")
     if names_something_else(key) or _DESCRIBES.search(key):
         return False
     if _NOT_A_SECRET.fullmatch(value) or is_placeholder(value):
