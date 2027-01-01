@@ -7,7 +7,7 @@ import os
 import re
 import hmac
 import fnmatch
-from bisect import bisect_right
+from bisect import bisect_left
 from dataclasses import dataclass, asdict, field
 from functools import lru_cache
 from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
@@ -45,6 +45,8 @@ IGNORE_MARKERS = ("nosec", "codesentry:ignore")
 # Generic rules where placeholder values (changeme, your_key...) are not real secrets.
 # The test itself is each rule's `check` (see rules_db).
 PLACEHOLDER_RULES = {"CS-SEC-007", "CS-SEC-008", "CS-SEC-023", "CS-SEC-024", "CS-SEC-025"}
+# Of those, the ones that only go by a name such as "password" next to the value.
+_BY_NAME_RULES = {"CS-SEC-007", "CS-SEC-023", "CS-SEC-024"}
 
 # An ignore marker counts only after a comment opener and as a whole word, so
 # "nosecurity" or a string like "nosecure-..." do not silence the line.
@@ -216,15 +218,43 @@ def _secrets_in(found) -> List[Tuple[int, int, int]]:
     return spans
 
 
+def _touching(spans: List[tuple], start: int, end: int) -> range:
+    """Positions of the spans that overlap start..end. They are in order and apart from each other."""
+    first = bisect_left(spans, (start,))
+    if first and spans[first - 1][1] > start:
+        first -= 1
+    return range(first, bisect_left(spans, (end,)))
+
+
+def _one_per_secret(found) -> List[tuple]:
+    """(rule, match, severity): of the rules that see the same secret, only the most specific one. A
+    known format (ghp_...) comes before a known place (a URL), and that one before a name ("token" = ...).
+    It takes the highest severity among them, so a secret never drops below --fail-on."""
+    def generic(i):
+        rule, match = found[i]
+        return (rule.id in PLACEHOLDER_RULES) + (rule.id in _BY_NAME_RULES), match.start()
+
+    severity = [rule.severity for rule, _ in found]
+    taken: List[Tuple[int, int, int]] = []      # (start, end, position in `found`)
+    repeated = set()
+    for i in sorted((i for i, (rule, _) in enumerate(found) if rule.secret), key=generic):
+        a, b = _secret_span(found[i][1])
+        same = _touching(taken, a, b)
+        if not same:
+            taken.insert(same.start, (a, b, i))
+            continue
+        repeated.add(i)
+        for _, _, kept in taken[same.start:same.stop]:
+            severity[kept] = max(severity[kept], severity[i], key=SEVERITY_ORDER.get)
+    return [(rule, match, severity[i]) for i, (rule, match) in enumerate(found) if i not in repeated]
+
+
 def _hide(line: str, start: int, end: int, secrets: List[Tuple[int, int, int]]) -> str:
     """line[start:end] with every secret masked: `password = "****"`, `AKIA****`."""
-    out, at, i = [], start, bisect_right(secrets, (start,))
-    if i and secrets[i - 1][1] > start:     # one that starts before and is still open
-        i -= 1
-    while i < len(secrets) and secrets[i][0] < end:
-        a, b, reveal = secrets[i]
+    out, at = [], start
+    for a, b, reveal in (secrets[i] for i in _touching(secrets, start, end)):
         out += [line[at:a], mask(line[a:b], reveal)]
-        at, i = b, i + 1
+        at = b
     return "".join(out) + line[at:end]
 
 
@@ -292,11 +322,11 @@ def _scan_lines(lines: List[str], ext: str, path: str) -> List[Finding]:
         # A finding shows its line, so it hides all the secrets there, also the silenced ones.
         secrets = _secrets_in(found)
         whole = _hide(line, 0, len(line), secrets).strip()[:120]
-        for rule, match in found:
+        for rule, match, severity in _one_per_secret(found):
             if silenced and rule.id in silenced:
                 continue
             snippet = _hide(line, *match.span(), secrets)[:120] if rule.secret else whole
-            findings.append(Finding(rule.id, rule.name, rule.severity, rule.cwe,
+            findings.append(Finding(rule.id, rule.name, severity, rule.cwe,
                                     path, num, snippet, rule.fix, match.start() + 1,
                                     _fingerprint(match, lines, num) if rule.secret else ""))
     return findings

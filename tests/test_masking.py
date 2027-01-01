@@ -55,7 +55,7 @@ def test_secret_cut_by_the_end_of_the_snippet(tmp_path):
 def test_value_inside_another_is_hidden_as_a_whole(tmp_path):
     """The value of api_token is the whole text, and the AWS key is only its middle."""
     hits = _hits(tmp_path, 'eval(api_token="Zx9Kq7:' + KEY + ':Wv3Bn5")')
-    assert {"CS-SEC-001", "CS-SEC-007"} <= {h.rule_id for h in hits}
+    assert {h.rule_id for h in hits} == {"CS-INJ-001", "CS-SEC-001"}
     line = next(h.snippet for h in hits if h.rule_id == "CS-INJ-001")
     assert line == 'eval(api_token="****")'
 
