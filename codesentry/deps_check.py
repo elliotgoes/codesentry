@@ -20,6 +20,13 @@ MAX_DETAILS = 150          # vulnerability records fetched per run
 OSV_BATCH_SIZE = 1000      # the most queries OSV.dev takes in one batch
 # A package key in package-lock.json v2/v3: "node_modules/qs", "node_modules/a/node_modules/qs".
 _LOCK_KEY = re.compile(r'^\s*"((?:[^"]*/)?node_modules/[^"]+)"\s*:')
+# An entry of yarn.lock: lodash@4.17.20:, "@babel/core@npm:^7.0.0, @babel/core@npm:^7.1.0":, and with another
+# name for a package, "old-lodash@npm:lodash@4.17.15":
+_YARN_KEY = re.compile(r'"?((?:@[^/\s"]+/)?[^@\s"]+)@(?:npm:((?:@[^/\s"]+/)?[^@\s",:]+)@)?')
+_YARN_VERSION = re.compile(r'  version:? "?([^"\s]+)')
+_YARN_LOCAL = re.compile(r"@(?:file|link|portal|workspace):|@\.")
+_TOML_FIELD = re.compile(r'(name|version)\s*=\s*"([^"]+)"')
+_TOML_LOCAL = re.compile(r'source\s*=\s*\{\s*(?:editable|virtual|directory|path)\b|type\s*=\s*"(?:directory|file)"')
 _VERSION = re.compile(r"\d+(?:\.\d+)*(?:[-+.\w]*)?$")
 _PIN = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9.+!_-]*)")
 _SEVERITY = {"CRITICAL": "HIGH", "HIGH": "HIGH", "MODERATE": "MEDIUM", "MEDIUM": "MEDIUM", "LOW": "LOW"}
@@ -42,18 +49,18 @@ def _is_requirements(name: str) -> bool:
 
 def is_manifest(path: str) -> bool:
     name = os.path.basename(path)
-    return name in ("package.json", "package-lock.json") or _is_requirements(name)
+    return name in _PARSERS or _is_requirements(name)
 
 
 def find_manifests(paths: Iterable[str], exclude_globs: Iterable[str] = (),
                    use_ignore_file: bool = True) -> List[str]:
     found: List[str] = []
     for p in paths:
-        found += [f for f in iter_files(p, exclude_globs, use_ignore_file) if is_manifest(f)]
+        found += [f for f in iter_files(p, exclude_globs, use_ignore_file, is_manifest) if is_manifest(f)]
     return found
 
 
-def _parse_requirements(path: str) -> List[Dep]:
+def _parse_requirements(path: str, unchecked: Optional[List[str]] = None) -> List[Dep]:
     deps: List[Dep] = []
     with open(path, "r", encoding="utf-8", errors="ignore") as fh:
         for num, line in enumerate(fh, 1):
@@ -137,23 +144,61 @@ def _parse_package_lock(path: str, unchecked: Optional[List[str]] = None) -> Lis
     return deps
 
 
+def _parse_yarn_lock(path: str, unchecked: Optional[List[str]] = None) -> List[Dep]:
+    """Installed versions from yarn.lock, of yarn 1 and of the later ones. Folders of the project are left out."""
+    deps: List[Dep] = []
+    name, start = "", 0
+    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+        for num, line in enumerate(fh, 1):
+            if line[0] not in " #\n":
+                key = None if _YARN_LOCAL.search(line) else _YARN_KEY.match(line)
+                name, start = (key[2] or key[1], num) if key else ("", 0)
+            elif name:
+                version = _YARN_VERSION.match(line)
+                if version and _VERSION.match(version[1]):
+                    deps.append(Dep(name, version[1], "npm", path, start))
+    return deps
+
+
+def _parse_toml_lock(path: str, unchecked: Optional[List[str]] = None) -> List[Dep]:
+    """Installed versions from poetry.lock and uv.lock, a [[package]] each. Folders of the project are left out.
+    (Line by line: Python 3.10 cannot read TOML.)"""
+    found: List[dict] = []
+    section = ""
+    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+        for num, line in enumerate(fh, 1):
+            if line.startswith("["):
+                section = line.strip()
+                if section == "[[package]]":
+                    found.append({})
+            elif found:
+                field = _TOML_FIELD.match(line) if section == "[[package]]" else None
+                if field:
+                    found[-1][field[1]] = field[2]
+                    found[-1].setdefault("line", num)
+                elif _TOML_LOCAL.match(line):
+                    found[-1]["local"] = True
+    return [Dep(p["name"], p["version"], "PyPI", path, p["line"]) for p in found if {"name", "version"} <= p.keys() and "local" not in p]
+
+
+_PARSERS = {"package.json": _parse_package_json, "package-lock.json": _parse_package_lock, "yarn.lock": _parse_yarn_lock,
+            "poetry.lock": _parse_toml_lock, "uv.lock": _parse_toml_lock}
+_LOCKS_OF_PACKAGE_JSON = ("package-lock.json", "yarn.lock")
+
+
 def read_deps(manifests: Iterable[str], unchecked: Optional[List[str]] = None) -> List[Dep]:
-    """Pinned dependencies. A package.json with a package-lock.json next to it is read from the lock,
-    which has the installed versions (not the lowest one the range allows) and the transitive ones.
+    """Pinned dependencies. A package.json with a package-lock.json or a yarn.lock next to it is read from the
+    lock, which has the installed versions (not the lowest one the range allows) and the transitive ones.
     Specs that cannot be checked (ranges, `latest`, git links) go to `unchecked` when given."""
     paths = list(manifests)
-    locked = {os.path.dirname(os.path.abspath(p)) for p in paths if os.path.basename(p) == "package-lock.json"}
+    locked = {os.path.dirname(os.path.abspath(p)) for p in paths if os.path.basename(p) in _LOCKS_OF_PACKAGE_JSON}
     deps: List[Dep] = []
     for path in paths:
         name = os.path.basename(path)
+        if name == "package.json" and os.path.dirname(os.path.abspath(path)) in locked:
+            continue
         try:
-            if name == "package-lock.json":
-                deps += _parse_package_lock(path, unchecked)
-            elif name == "package.json":
-                if os.path.dirname(os.path.abspath(path)) not in locked:
-                    deps += _parse_package_json(path, unchecked)
-            else:
-                deps += _parse_requirements(path)
+            deps += _PARSERS.get(name, _parse_requirements)(path, unchecked)
         except OSError:
             continue
     # The same package and version twice in one file (nested copies in a lock) is checked once.

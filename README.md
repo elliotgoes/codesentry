@@ -284,7 +284,7 @@ Add `--keep` to keep the downloaded copy. In the menu you choose whether to keep
 
 ## Checking dependencies
 
-`--deps` also checks pinned packages in `package-lock.json` (the installed versions, transitive dependencies included), `requirements*.txt` (`name==1.2.3`) and `package.json` when there is no lock next to it (`^1.2.3` is read as 1.2.3) for known vulnerabilities, using [OSV.dev](https://osv.dev). Specs without a pinned version (ranges, `latest`, git links) are listed in a warning:
+`--deps` also checks pinned packages for known vulnerabilities, using [OSV.dev](https://osv.dev). It reads `package-lock.json`, `yarn.lock`, `poetry.lock` and `uv.lock` (the installed versions, transitive dependencies included), `requirements*.txt` (`name==1.2.3`) and, when there is no lock next to it, `package.json` (`^1.2.3` is read as 1.2.3). Specs without a pinned version (ranges, `latest`, git links) are listed in a warning:
 
 ```
 codesentry . --deps

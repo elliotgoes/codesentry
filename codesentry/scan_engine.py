@@ -240,7 +240,9 @@ def file_kind(path: str) -> str:
     return _KIND_BY_NAME.get(name, ext)
 
 
-def iter_files(path: str, exclude_globs: Iterable[str] = (), use_ignore_file: bool = True) -> Iterable[str]:
+def iter_files(path: str, exclude_globs: Iterable[str] = (), use_ignore_file: bool = True,
+               wanted: Callable[[str], bool] = lambda name: file_kind(name) in SCAN_EXTS) -> Iterable[str]:
+    """`wanted`: whether a file of a folder matters, by its name. By default, when there are rules for it."""
     if use_ignore_file and os.path.isdir(path):
         exclude_globs = list(exclude_globs) + read_ignore_file(path)
     if os.path.isfile(path):
@@ -253,7 +255,7 @@ def iter_files(path: str, exclude_globs: Iterable[str] = (), use_ignore_file: bo
                    and not excluded(os.path.join(root, d))]
         for name in files:
             full = os.path.join(root, name)
-            if file_kind(name) in SCAN_EXTS and not excluded(full):
+            if wanted(name) and not excluded(full):
                 yield full
 
 
