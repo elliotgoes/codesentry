@@ -1,12 +1,15 @@
 # test_history_scan.py
+import json
 import os
 import subprocess
+import textwrap
 
 import pytest
 
 from codesentry.cli_main import main
 from codesentry.history_scan import scan_history, is_git_repo
 from codesentry.menu_ui import run_menu
+from codesentry.scan_engine import scan
 
 SECRET = 'password = "hunter2hunter2"\n'
 
@@ -146,3 +149,143 @@ def test_excluded_folder_hides_its_files_in_the_history(tmp_path):
     (tmp_path / ".codesentryignore").write_text("tests\n")
     assert scan_history(str(tmp_path)) == []
     assert scan_history(str(tmp_path), use_ignore_file=False)
+
+
+@pytest.fixture
+def empty(tmp_path):
+    _git(tmp_path, "init", "-q")
+    return tmp_path
+
+
+def _commit(repo, name, text):
+    """Commit `text` as `name`. Returns the file as the report shows it: "name (commit abc1234)"."""
+    (repo / name).write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+    _git(repo, "add", "."); _git(repo, "commit", "-qm", "change")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True)
+    return f"{name} (commit {head.stdout[:7]})"
+
+
+def _history(repo):
+    """What the history adds to a normal scan, called the way the CLI and the menu do."""
+    return scan_history(str(repo), scan([str(repo)]))
+
+
+KEY, KEY_2, KEY_3 = (f"-----BEGIN PRIVATE KEY-----\nAAAA\n{end}\n-----END PRIVATE KEY-----\n"
+                     for end in ("BBBB", "CCCC", "DDDD"))
+HEADER_IN_CODE = 'ok = "-----BEGIN PRIVATE KEY-----" in {0} or "-----BEGIN PRIVATE KEY-----" in {0}.text\n'
+
+
+def test_rotated_secret_is_reported_once_at_the_commit_that_added_it(empty):
+    first = _commit(empty, "config.py", 'password = "hunter2hunter2"\n')
+    second = _commit(empty, "config.py", 'password = "SenhaDoMeio#2024"\n')
+    _commit(empty, "config.py", 'password = "hunter2hunter2"\n')      # back to the first one: not a new leak
+    _commit(empty, "config.py", 'password = "OutraSenha#2025"\n')     # the current one: left to the normal scan
+    found = _history(empty)
+    assert sorted(f.file for f in found) == sorted([first, second])
+    assert all(f.line == 1 and f.snippet == 'password = "****"' for f in found)
+
+
+def test_cli_and_menu_report_a_rotated_secret(empty, capsys):
+    old = _commit(empty, "config.py", 'password = "hunter2hunter2"\n')
+    _commit(empty, "config.py", 'password = "OutraSenha#2025"\n')
+    main([str(empty), "--history"])
+    lines = []
+    run_menu(_feed(["1", str(empty), "", "b", "7"]), lines.append)
+    for out in (capsys.readouterr().out, "\n".join(lines)):
+        assert out.count("(commit ") == 1 and old in out
+
+
+def test_secret_that_a_comment_ignores_in_the_file_is_ignored_in_the_history(empty, capsys):
+    """The comment usually comes in a later commit, and the older ones can't be edited."""
+    _commit(empty, "config.py", 'password = "hunter2hunter2"\n')
+    _commit(empty, "config.py", 'password = "hunter2hunter2"  # codesentry:ignore key of a test server\n')
+    lines = []
+    run_menu(_feed(["1", str(empty), "", "b", "7"]), lines.append)
+    assert main([str(empty), "--history"]) == 0
+    for out in (capsys.readouterr().out, "\n".join(lines)):
+        assert "(commit " not in out and "Ignored by comments in the code: 1" in out
+    _commit(empty, "config.py", 'password = "OutraSenha#2025"  # codesentry:ignore\n')
+    assert main([str(empty), "--history"]) == 1                       # the old one is not in the file any more
+    assert capsys.readouterr().out.count("(commit ") == 1
+
+
+@pytest.mark.parametrize("before, after", [
+    ('password = "hunter2hunter2"\n', "DB_PASSWORD = 'hunter2hunter2'  # prod\n"),
+    ("DEBUG = 1\n", 'senha = "canção#2025"\n'.encode("latin-1")),
+    (KEY, "key: |\n" + textwrap.indent(KEY, "  ")),
+    (KEY, KEY_2 + KEY),                                     # the diff of these two has a BEGIN line
+    (KEY + KEY_3[:-1], KEY_2 + KEY + KEY_3 + "end\n"),      # without its whole key
+    (HEADER_IN_CODE.format("a"), HEADER_IN_CODE.format("b")),
+], ids=["renamed variable", "not utf-8", "indented key", "key above another", "two hunks", "header in code"])
+def test_secret_still_there_after_an_edit_is_left_to_the_normal_scan(empty, before, after):
+    _commit(empty, "config.txt", before)
+    _commit(empty, "config.txt", after)
+    assert any(f.rule_id.startswith("CS-SEC") for f in scan([str(empty)]))
+    assert _history(empty) == []
+
+
+@pytest.mark.parametrize("write", [str, lambda key: json.dumps({"private_key": key})])  # many lines, or one
+def test_rotated_private_key_is_reported(empty, write):
+    old = _commit(empty, "key.json", write(KEY))
+    _commit(empty, "key.json", write(KEY_2))
+    assert [f.file for f in _history(empty)] == [old]
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "sarif", "html"])
+def test_no_report_shows_a_secret_or_its_hash(empty, capsys, fmt):
+    _commit(empty, "config.py", 'password = "hunter2hunter2"\n')
+    _commit(empty, "config.py", 'password = "OutraSenha#2025"\n')
+    findings = scan([str(empty)]) + _history(empty)
+    hashes = {f.fingerprint for f in findings}
+    assert len(hashes) == 2 and all(hashes)
+    main([str(empty), "--history", "-f", fmt])
+    out = capsys.readouterr().out
+    assert out.count("(commit ") == 1
+    for hidden in ("hunter2hunter2", "OutraSenha#2025", "fingerprint", *hashes):
+        assert hidden not in out and hidden not in repr(findings)
+
+
+@pytest.mark.parametrize("name", ["my settings.yml", "café.yml", pytest.param('quo"te\t1.yml', marks=pytest.mark.skipif(
+    os.name == "nt", reason="Windows does not allow this name"))])
+def test_odd_file_names(empty, name):
+    """git writes these names with quotes or with a tab at the end."""
+    old = _commit(empty, name, "db:\n  password: Xk9mQ2pLw8Zt\n")           # only a .yml has no quotes
+    _commit(empty, name, "db:\n")
+    assert [(f.file, f.line) for f in _history(empty)] == [(old, 2)]
+
+
+def test_code_that_looks_like_the_header_of_a_patch(empty):
+    old = _commit(empty, "a.py", '++ b/tests/other.py\n@@ -1 +900 @@\npassword = "hunter2hunter2"\n')
+    _commit(empty, "a.py", "x = 1\n")
+    assert [(f.file, f.line) for f in _history(empty)] == [(old, 3)]
+
+
+@pytest.mark.parametrize("setting", ["diff.noprefix=true", "diff.mnemonicPrefix=true", "log.showRoot=false",
+                                     "diff.interHunkContext=50", "color.ui=always", "core.quotePath=false"])
+def test_git_settings_of_the_person_do_not_change_what_is_read(empty, monkeypatch, setting):
+    """With diff.noprefix, which many people use, it read nothing and said "No issues found"."""
+    old = _commit(empty, "café.py", 'a = 1\npassword = "hunter2hunter2"\nb = 2\nc = 3\ntoken = "Xk9mQ2pLw8Zt"\n')
+    _commit(empty, "café.py", "a = 1\nb = 2\nc = 3\n")
+    key, value = setting.split("=")
+    for name, text in (("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", key), ("GIT_CONFIG_VALUE_0", value)):
+        monkeypatch.setenv(name, text)
+    assert sorted((f.file, f.line) for f in _history(empty)) == [(old, 2), (old, 5)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the program is a shell script")
+def test_history_of_a_partial_clone_does_not_fetch_with_the_command_of_its_config(empty, tmp_path_factory, capsys):
+    _commit(empty, "a.py", 'password = "hunter2hunter2"\n')
+    blob = subprocess.run(["git", "rev-parse", "HEAD:a.py"], cwd=empty, check=True, capture_output=True, text=True).stdout.strip()
+    _commit(empty, "a.py", "x = 1\n")
+    outside = tmp_path_factory.mktemp("outside")
+    program = outside / "ssh.sh"
+    program.write_text(f'#!/bin/sh\necho ran > "{outside}/RAN"\nexit 1\n')
+    program.chmod(0o755)
+    (empty / ".git" / "objects" / blob[:2] / blob[2:]).unlink()             # "not downloaded yet"
+    for key, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"),
+                       ("remote.origin.promisor", "true"), ("remote.origin.url", "ssh://host.invalid/x"),
+                       ("core.sshCommand", str(program))):
+        _git(empty, "config", key, value)
+    main([str(empty), "--history"])
+    assert "could not read the git history" in capsys.readouterr().err
+    assert not (outside / "RAN").exists()

@@ -1,0 +1,13 @@
+- id: codesentry
+  name: CodeSentry (what the commit adds)
+  description: Finds hardcoded secrets and common vulnerabilities in the staged changes.
+  entry: codesentry --staged
+  language: python
+  pass_filenames: false
+
+- id: codesentry-all
+  name: CodeSentry (the whole repository)
+  description: The same in every file, which is what `pre-commit run --all-files` is for.
+  entry: codesentry .
+  language: python
+  pass_filenames: false

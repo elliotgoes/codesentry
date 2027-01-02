@@ -2,6 +2,7 @@
 # Unit tests for the scanner and CLI.
 
 import json
+import pytest
 from codesentry.scan_engine import scan
 from codesentry.cli_main import main
 
@@ -74,6 +75,37 @@ def test_cli_exit_codes_and_json(tmp_path, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data[0]["rule_id"] == "CS-INJ-001"
     assert main([str(tmp_path / "nope")]) == 2
+
+
+def test_cli_output_file_keeps_the_exit_codes(tmp_path, capsys, monkeypatch):
+    bad = _write(tmp_path, "bad.py", "x = eval(s)\n")
+    good = _write(tmp_path, "good.py", "x = 1\n")
+    report = tmp_path / "r.json"
+    monkeypatch.chdir(tmp_path)
+    assert main([good, "-f", "json", "-o", str(report)]) == 0
+    assert json.loads(report.read_text(encoding="utf-8")) == []
+    assert main([bad, "-f", "json", "-o", "r.json"]) == 1  # bare name: no folder part to check
+    assert json.loads(report.read_text(encoding="utf-8"))[0]["rule_id"] == "CS-INJ-001"
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+
+
+def test_cli_bad_output_path_exits_2_before_the_scan(tmp_path, capsys, monkeypatch):
+    bad = _write(tmp_path, "bad.py", "x = eval(s)\n")
+    monkeypatch.setattr("codesentry.cli_main.scan", lambda *a: pytest.fail("no scan expected"))
+    for target, reason in ((tmp_path / "nope" / "r.json", "folder not found"), (tmp_path, "it is a folder")):
+        assert main([bad, "-o", str(target)]) == 2
+        out = capsys.readouterr()
+        assert (out.out, out.err) == ("", f"codesentry: could not write {target}: {reason}\n")
+
+
+def test_cli_failed_write_exits_2_even_with_findings(tmp_path, capsys):
+    bad = _write(tmp_path, "bad.py", "x = eval(s)\n")
+    target = tmp_path / ("r" * 300)  # its folder exists, but the name is too long to create
+    assert main([bad, "-o", str(target)]) == 2
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err.startswith(f"codesentry: could not write {target}: ") and out.err.count("\n") == 1
 
 
 def test_sarif_output_is_valid_json(tmp_path, capsys):

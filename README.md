@@ -35,16 +35,34 @@ python -m codesentry .
 
 | Option | Description |
 |---|---|
-| `-f, --format` | `text` (default), `json`, `sarif` |
+| `-f, --format` | `text` (default), `json`, `sarif`, `html` |
 | `-s, --min-severity` | Report only `LOW`, `MEDIUM` or `HIGH` and above |
+| `--min-confidence` | Report only what it is at least this sure of: `LOW` (default, everything), `MEDIUM` or `HIGH` |
 | `--fail-on` | Exit code 1 if a finding at/above this level exists (default `HIGH`) |
 | `-e, --exclude` | Glob to skip, repeatable. Matched against the path relative to the scanned folder (`tests/*`, `sub/**`, `**/fixtures/*`) and against the file or folder name (`*.min.js`, `tests`) |
+| `--staged` | Report only what the staged changes add, for a git hook |
+| `--diff REF` | Report only what was added since this branch, tag or commit, e.g. `origin/main` |
+| `--write-baseline` | Accept every finding of this run and write them to this file |
+| `--baseline` | Leave out the findings accepted in this file, and report only the new ones |
 | `--max-file-size` | Skip files larger than this many bytes (default `1000000`, `0` = no limit). Skipped files are listed on stderr and, in SARIF, under `invocations` |
+| `-j, --jobs` | Processes that share a big scan (default: one per CPU, at most 8) |
 | `-o, --output` | Write the report to a file |
 
 Exit codes: `0` clean, `1` findings at/above `--fail-on`, `2` usage error.
 
 Secrets are masked in every format: only the secret itself is hidden (`password = "****"`), and typed tokens keep their public prefix (`AKIA****`).
+
+### Severity and confidence
+
+Severity says how bad a finding would be. Confidence says how sure it is that the finding matters:
+
+| Confidence | What it means |
+|---|---|
+| `HIGH` | The line itself is the mistake: a key of a known format, a password that mixes letters and digits, a check turned off |
+| `MEDIUM` | It depends on something the line does not show: where the data of an `eval` comes from, or whether a value made only of letters is a password |
+| `LOW` | A place to look at, such as a service listening on `0.0.0.0` |
+
+In tests, examples and documentation the confidence is one level lower. Those findings go further down in the list and are never hidden, because real keys leak there too. To leave out the least certain ones, use `--min-confidence MEDIUM`.
 
 ## Windows executable and menu
 
@@ -94,18 +112,86 @@ Add a `nosec` or `codesentry:ignore` comment to the line, in any comment style (
 
 To silence only some rules, list them: `# codesentry:ignore[CS-SEC-007]` or `// nosec[CS-INJ-001, CS-CFG-002]`.
 
+Say why, and until when, after the marker. Past that day the finding comes back:
+
+```python
+# codesentry:ignore[CS-SEC-007] until=2027-06-01 key of the old server, goes away with it
+token = "..."
+```
+
+`codesentry:ignore` can sit at the end of the line or, as here, alone on the line before (`nosec` only at the end). The report counts what comments silence, and how many of them give no reason.
+
+## Only what changed
+
+```bash
+codesentry --staged              # what the next commit adds
+codesentry --diff origin/main    # what this branch adds, with what is not committed yet
+```
+
+Both versions of each changed file are scanned, and what the old one already had is left out, also when the code only moved to another line or file. So an old project can refuse new problems from the first day.
+
+To check every commit with [pre-commit](https://pre-commit.com):
+
+```yaml
+repos:
+  - repo: https://github.com/Acebmoon/codesentry
+    rev: v0.9.0
+    hooks:
+      - id: codesentry          # or codesentry-all, which scans the whole repository
+```
+
+Without pre-commit, save this as `.git/hooks/pre-commit` and make it executable:
+
+```bash
+#!/bin/sh
+exec codesentry --staged
+```
+
+## Starting in an existing project
+
+The first scan of an old project can bring hundreds of findings. Accept the ones that are there today and, from then on, see only the new ones:
+
+```bash
+codesentry . --write-baseline .codesentry-baseline
+codesentry . --baseline .codesentry-baseline
+```
+
+Commit the file, so the CI uses it too. It lists the rule, the path and the masked line of each finding, so a review can see what was accepted. A finding stays accepted when its line moves. It is new again when the line, the secret in it or the path of the file changes, and when the same line shows up once more.
+
+The file never holds a secret: only 16 bits of its salted hash, enough to notice that it changed and too few to confirm a guess. Fix the accepted ones over time and write the file again. Keep its name without an extension, or a scan without `--baseline` will read the lines in it as code.
+
+## Which files are scanned
+
+Source code and config files go by extension, plus `.html`, `.md` and `.txt`. A copy goes by the name before it: `config.yml.example`, `settings.py.dist` and `wp-config.php.bak` are read as YAML, Python and PHP. These are opened too, and only the secret rules apply to them:
+
+| Files | What usually leaks there |
+|---|---|
+| `Dockerfile*`, `*.Dockerfile`, `Containerfile` | secrets in `ENV` and `ARG` |
+| `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.my.cnf`, `~/.aws/credentials` | registry tokens, passwords, access keys |
+| `.pem`, `.key`, `.p8`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` | private keys |
+| `.tfvars`, `.tfstate` | Terraform variables, and every password the state keeps in plain text |
+| `.sql`, `.har`, `.ipynb`, `.plist`, `.rst`, `.example`, `.template` and similar | dumps, browser recordings, notebooks, documents and templates with a real value left in |
+| files without extension: `Makefile`, `Jenkinsfile`, `.bashrc`, scripts | passwords in `export` and in commands. Programs, which have no extension either, are left alone |
+| `.gradle`, `.groovy`, `.scala`, `.swift`, `.dart`, `.ex`, `.hs`, `.pl`, `.ps1`, `.bat` and a few more | languages that have no rules of their own here |
+
+In `.env`, YAML, INI, `.properties`, shell, Dockerfiles, templates and files without extension a secret is found with or without quotes (`DB_PASSWORD=...`, `password: ...`). Without quotes, a password made only of letters (`POSTGRES_PASSWORD=postgres`) is reported when it is the whole line, and so is a word under another secret key when it is written as `MINIO_SECRET_KEY=minioadmin` or `jwt_secret = supersecret`; labels (`password=Passwort`), states (`password: required`) and names (`secret: web-tls-2`) are not. References (`${VAR}`, `!vault`, `/run/secrets/db`), password hashes, encrypted values and placeholders are skipped.
+
+In the files that hold the texts of an interface (`locales/`, `i18n/`, `lang/`, `pt-BR.json`, `messages_de.properties`) `"password": "Passwort"` is a translation: under a secret name, only values that no text looks like are reported there. Keys known by their own format are reported as usual.
+
+A local `.env` that git ignores is scanned as well. If you don't want that on your machine, run with `--exclude .env` instead of adding it to `.codesentryignore`: that way the CI still catches one that gets committed.
+
 ## Rules
 
-CodeSentry ships 122 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
+CodeSentry ships 193 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
 
 | Area | Rule IDs | What it catches |
 |---|---|---|
-| Secrets | CS-SEC-001..023 | AWS, GitHub, GitLab, Slack, npm, Stripe, SendGrid, Telegram, Google, Azure, AI-provider keys; private/PGP keys; JWTs; hardcoded passwords, quoted or unquoted in config files (`.env`, YAML, INI, `.properties`); credentials in URLs and Basic headers; ASP.NET machineKey |
-| Injection | CS-INJ-001..015 | `eval`/`exec`, OS commands, SQL/NoSQL/LDAP/XPath built from variables, SSTI, PHP command calls, LLM output executed as code |
+| Secrets | CS-SEC-001..091 | keys of about 90 services, known by their own format whatever the variable is called: AWS, GitHub, GitLab, Slack, npm, PyPI, Docker Hub, Stripe, Mercado Pago, Google, Azure, Grafana, Vault, Supabase, OpenAI and other AI services; private/PGP keys; JWTs; hardcoded passwords, with or without quotes, also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs, Basic headers and `.netrc`; ASP.NET machineKey |
+| Injection | CS-INJ-001..016 | `eval`/`exec`, OS commands, SQL/NoSQL/LDAP/XPath built from variables, SSTI, PHP command calls, LLM output executed as code |
 | Files and requests | CS-PTH, CS-LFI, CS-SSR, CS-RED, CS-UPL | path traversal, file inclusion, SSRF, open redirects, unsafe uploads |
-| XSS and DOM | CS-XSS-001..005 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners |
-| Web config | CS-CSR, CS-COR, CS-CFG-003/004, CS-HST, CS-SES, CS-GQL, CS-PRO | disabled CSRF, loose CORS, trust proxy, wildcard hosts, cookie flags, GraphQL introspection, prototype pollution |
-| Auth and crypto | CS-JWT, CS-CRY, CS-TLS | unverified JWTs, ECB/DES/RC4, fast password hashes, weak RNG, disabled TLS checks |
+| XSS and DOM | CS-XSS-001..006 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners, request data in the HTML of a Python answer |
+| Web config | CS-CSR, CS-COR, CS-CFG-003/004, CS-HST, CS-SES, CS-GQL, CS-PRO, CS-PUB | disabled CSRF, loose CORS, trust proxy, wildcard hosts, cookie flags, GraphQL introspection, prototype pollution, secrets in variables that go to the browser (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`...) |
+| Auth and crypto | CS-JWT, CS-CRY, CS-TLS | unverified JWTs, MD5/SHA-1, ECB/DES/RC4, fast password hashes, predictable random numbers, disabled TLS checks |
 | Deserialization and XML | CS-DES-001..011, CS-XXE | pickle, PHP `unserialize`, Java/.NET/Ruby/Node gadgets, ViewState MAC off, XXE |
 | CI/CD | CS-CI-001..009 | untrusted GitHub context in `run:`, `pull_request_target`, `write-all`, unpinned actions, remote scripts piped to a shell |
 | Kubernetes and Docker | CS-K8S-001..007 | privileged pods, host namespaces, root, docker.sock, anonymous access |
@@ -113,12 +199,47 @@ CodeSentry ships 122 rules. Every finding shows its rule ID, CWE and a fix sugge
 | Frameworks | CS-CFG-005..010 | Spring Actuator/H2, Laravel/PHP debug, ASP.NET trace and debug |
 | Memory safety and misc | CS-MEM-001, CS-CFG-001/002 | `gets`/`strcpy`, debug mode, bind to `0.0.0.0` |
 
+### Python is read by its structure
+
+Most files are checked line by line. Python files are read with Python's own parser, so CodeSentry knows what a name stands for (`from os import system as run`), what a variable holds at that point, where a call of several lines ends, and what is only a docstring. It also follows data from a request (Flask, Django, FastAPI, Tornado, Bottle, AWS Lambda) to the place where it does harm:
+
+```python
+name = request.args["file"]
+path = os.path.join(UPLOADS, name)
+open(path)                                      # CS-PTH-001, HIGH
+
+os.system("ping -c 1 " + shlex.quote(host))     # nothing to report
+```
+
+A fixed text, a number and the parameters of a query are not reported. After a check such as `if name in ALLOWED`, the value is no longer taken as certain trouble. Values are followed inside a function, not from one function or file to another. The code is only read, never run. What this version of Python cannot read (Python 2, a template) is checked line by line, like the other languages.
+
 ## GitHub Actions
 
 ```yaml
 - uses: actions/checkout@v4
-- run: pip install git+https://github.com/Acebmoon/codesentry.git
-- run: codesentry . --fail-on HIGH
+  with:
+    fetch-depth: 0              # the whole history, which only-changed needs
+- uses: Acebmoon/codesentry@v0.9.0
+  with:
+    only-changed: true          # in a pull request, report only what it adds
+    args: |                     # more options, one per line
+      --fail-on=MEDIUM
+```
+
+All three inputs are optional. The other one is `paths`: files and folders to scan, one per line (default: everything). The action runs on the Python that the runner already has and sends nothing anywhere.
+
+To see the findings in the Security tab of the repository, give the job `permissions: security-events: write` and upload the report:
+
+```yaml
+- uses: Acebmoon/codesentry@v0.9.0
+  with:
+    args: |
+      --format=sarif
+      --output=codesentry.sarif
+- uses: github/codeql-action/upload-sarif@v4
+  if: always()                  # also when there are findings, which end the step above with an error
+  with:
+    sarif_file: codesentry.sarif
 ```
 
 ## Development
@@ -128,9 +249,11 @@ pip install -e ".[dev]"
 pytest
 ```
 
+A new rule goes in one of the `codesentry/rules_*.py` files, and its example in `rules_examples.py`: a line that it must report and the same thing done the right way. A test checks that the first one is reported and that no rule reports the second one; a rule without an example fails.
+
 ## Limitations
 
-CodeSentry is pattern-based: it may produce false positives and cannot replace a full security review or a data-flow SAST tool. Use it as a fast first line of defense.
+CodeSentry looks for patterns, in Python by the structure of the code and in the other languages line by line. It may produce false positives, it does not follow a value from one function or file to another, and it cannot replace a full security review or a data-flow SAST tool. Use it as a fast first line of defense.
 
 ## License
 
@@ -161,7 +284,7 @@ Add `--keep` to keep the downloaded copy. In the menu you choose whether to keep
 
 ## Checking dependencies
 
-`--deps` also checks pinned packages in `package-lock.json` (the installed versions, transitive dependencies included), `requirements*.txt` (`name==1.2.3`) and `package.json` when there is no lock next to it (`^1.2.3` is read as 1.2.3) for known vulnerabilities, using [OSV.dev](https://osv.dev). Specs without a pinned version (ranges, `latest`, git links) are listed in a warning:
+`--deps` also checks pinned packages for known vulnerabilities, using [OSV.dev](https://osv.dev). It reads `package-lock.json`, `yarn.lock`, `poetry.lock` and `uv.lock` (the installed versions, transitive dependencies included), `requirements*.txt` (`name==1.2.3`) and, when there is no lock next to it, `package.json` (`^1.2.3` is read as 1.2.3). Specs without a pinned version (ranges, `latest`, git links) are listed in a warning:
 
 ```
 codesentry . --deps
@@ -172,7 +295,7 @@ Only package names and versions are sent, and only when you use `--deps` (the me
 
 ## Git history
 
-`--history` looks for secrets in the git history of a local repository: ones that were committed once and removed later are still in old commits. Each one is reported at the commit that added it, and needs to be revoked or rotated (deleting the line isn't enough). Secrets still present in the current files are left to the normal scan. `--exclude` and `.codesentryignore` apply. The menu asks when the folder is a git repository. The folder's own git config cannot make `git log` run a signature program (`log.showSignature` is switched off).
+`--history` looks for secrets in the git history of a local repository: ones that were committed once and removed later are still in old commits. Each one is reported at the commit that added it, and needs to be revoked or rotated (deleting the line isn't enough). Secrets still present in the current files are left to the normal scan. `--exclude` and `.codesentryignore` apply. The menu asks when the folder is a git repository. A folder that came from someone else can bring its own git settings, and some of them name a program to run: CodeSentry switches those off (signature checks, file monitors, filters and the download of missing objects).
 
 ## Menu screens and mouse
 
@@ -180,7 +303,7 @@ Every menu action opens its own screen with a `CODESENTRY > TITLE` header and a 
 
 ## HTML report and copying results
 
-`codesentry . -f html -o report.html` writes a single self-contained page (dark theme, severity filter buttons, nothing loaded from the network; everything from the scanned code is escaped). In the menu, the results screen has `[R]eport HTML` (saves it and offers to open it in the browser) and `[C]opy` (copies the findings that are on screen, so a severity filter limits what is copied). Menu option 5, `Export last report`, offers HTML, JSON or the clipboard.
+`codesentry . -f html -o report.html` writes a single self-contained page (dark theme, severity filter buttons, nothing loaded from the network; everything from the scanned code is escaped). Next to each finding it shows the right way to write that line, in the language of the file. In the menu, the results screen has `[R]eport HTML` (saves it and offers to open it in the browser) and `[C]opy` (copies the findings that are on screen, so a severity filter limits what is copied). Menu option 5, `Export last report`, offers HTML, JSON or the clipboard.
 
 ## Results screen
 

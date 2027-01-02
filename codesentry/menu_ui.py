@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
 from . import __version__
-from .scan_engine import scan, SkippedFile, Finding
-from .rules_db import SEVERITY_ORDER
+from .scan_engine import scan, by_importance, SkippedFile, Finding, Ignored
 from .history_scan import scan_history, is_git_repo, HistoryError
 from .deps_check import check_deps, find_manifests, DepsError
-from .report_output import as_json, as_text, as_html
+from .report_output import as_json, as_text, as_html, ignored_summary
 from .clipboard import copy_text, ClipboardError
 from .site_scan import scan_site, SiteError, normalize_url
 from .repo_fetch import (is_repo_url, scan_repo, RepoError, parse_repo_url, download_path,
@@ -188,7 +187,7 @@ _FILTERS = {"h": "HIGH", "m": "MEDIUM", "l": "LOW"}
 
 
 def _sorted(findings: List[Finding]) -> List[Finding]:
-    return sorted(findings, key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line, x.column))
+    return sorted(findings, key=by_importance)
 
 
 def results_screen(ui: _Ui, findings: List[Finding], skipped: List[SkippedFile],
@@ -214,7 +213,7 @@ def results_screen(ui: _Ui, findings: List[Finding], skipped: List[SkippedFile],
         for i, f in enumerate(shown[page * size:(page + 1) * size], page * size + 1):
             color = SEV_COLOR.get(f.severity, "")
             ui.out(f"\n{DIM}{i:>3}{RESET} {color}[{f.severity}]{RESET} {f.rule_id}  {f.file}:{f.line}")
-            ui.out(f"    {f.name} ({f.cwe})")
+            ui.out(f"    {f.name} ({f.cwe}), confidence: {f.confidence}")
             ui.out(f"    {DIM}> {f.snippet}{RESET}")
             ui.out(f"    fix: {f.fix}")
         if page == pages - 1:
@@ -353,11 +352,14 @@ def _scan_local(ui: _Ui):
         return None
     notes: List[str] = []
     skipped: List[SkippedFile] = []
+    ignored: List[Ignored] = []
     manifests = find_manifests([path])
     check = bool(manifests) and ui.ask_yes("[+] Also check dependencies online (OSV.dev)? [Y/n]: ")
     history = is_git_repo(path) and ui.ask_yes("[+] Also scan the git history for leaked secrets? [Y/n]: ")
     ui.out(f"\n{DIM}Scanning...{RESET}")
-    found = scan([path], skipped=skipped)
+    found = scan([path], skipped=skipped, ignored=ignored, jobs=None)
+    if ignored:
+        notes.append(ignored_summary(ignored))
     if check:
         try:
             found += check_deps(manifests)
@@ -365,7 +367,7 @@ def _scan_local(ui: _Ui):
             notes.append(f"Dependency check failed: {exc}")
     if history:
         try:
-            found += scan_history(path, found)
+            found += scan_history(path, found + [i.finding for i in ignored])
         except HistoryError as exc:
             notes.append(f"History scan failed: {exc}")
     return _sorted(found), skipped, notes
@@ -382,12 +384,16 @@ def _scan_github(ui: _Ui):
     ui.out(f"\n{DIM}Downloading and scanning...{RESET}")
     skipped: List[SkippedFile] = []
     warnings: List[str] = []
+    ignored: List[Ignored] = []
     try:
-        found = scan_repo(link, skipped=skipped, keep=keep, deps=deps, warnings=warnings)
+        found = scan_repo(link, skipped=skipped, keep=keep, deps=deps, warnings=warnings, ignored=ignored,
+                          jobs=None)
     except RepoError as exc:
         ui.message("SCAN GITHUB REPO", str(exc))
         return None
     notes = [w[0].upper() + w[1:] for w in warnings]
+    if ignored:
+        notes.append(ignored_summary(ignored))
     if keep:
         notes += [f"Copy kept in {download_path(*parse_repo_url(link))}. Delete it in [6] Downloaded repos."]
     return found, skipped, notes

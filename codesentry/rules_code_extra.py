@@ -2,6 +2,8 @@
 # Extra rule pack: vulnerable code patterns (injection, XSS, SSRF, deserialization,
 # crypto, auth, XXE...). Each rule flags a line a reviewer should look at.
 
+import re
+
 from .rules_db import make_rule as _r, CODE_EXTS, CONFIG_EXTS, PY, JS, JAVA
 
 PHP = frozenset({".php"})
@@ -11,67 +13,93 @@ WEB = JS | frozenset({".vue", ".svelte", ".html", ".ejs", ".erb", ".twig", ".csh
 CODE_CFG = CODE_EXTS | CONFIG_EXTS
 # User-controlled input in the common frameworks.
 REQ = r"(?:request|req)\.(?:args|query|GET|POST|form|json|body|params|values|cookies)"
+_SECRET_NAME = r"(?i)(?:token|password|passwd|secret|nonce|csrf|session|otp|api_?key)\w{0,40}\s*[:=]"
+_SECRET_BEFORE = re.compile(_SECRET_NAME)
+_ESCAPED = re.compile(r"(?i)filter_format|escape|encode")  # filter_format("(uid=%s)", [user]), Filter.encodeValue(user)
+# What each framework writes into the JavaScript that it sends to the visitor: every variable whose name
+# starts like this. PUBLIC_ (SvelteKit, Astro) is a common word, so it must be read from "env" or be set
+# as in a .env file.
+_IN_BROWSER = (r"(?:(?<![A-Za-z0-9_])(?:(?:NEXT|NUXT|EXPO|PLASMO)_PUBLIC|VITE|(?:REACT|VUE|NG|PREACT)_APP|GATSBY|STORYBOOK)_"
+               r"|(?:(?<=\benv\.)|^(?:export |ARG |ENV )?(?=\w+=)|(?<![A-Za-z0-9_])(?=[^\n]{0,200}\$env/static/public))PUBLIC_)")
+# Names that only the server may know. Not among them: API_KEY, TOKEN, ANON_KEY, PUBLISHABLE_KEY or
+# SITE_KEY, because Firebase, Mapbox, Supabase, Stripe and reCAPTCHA give those to the browser on purpose.
+_SERVER_ONLY = (r"(?:SECRET(?:_(?:[A-Z0-9]+_){0,2}(?:KEY|TOKEN|VALUE|CODE))?|SERVICE_ROLE(?:_\w+)?|SUPABASE_SERVICE_KEY|PRIVATE_(?:\w+_)?KEY"
+                r"|(?:ENCRYPTION|ADMIN|MASTER)(?:_API)?_KEY|PASSWORD|PASSWD|PASS|PWD|MNEMONIC|SEED_PHRASE"
+                r"|(?:MONGO(?:DB)?|POSTGRES\w*)_UR[IL]|(?:GITHUB|ADMIN)_(?:ACCESS_|API_)?TOKEN|TWILIO_AUTH_TOKEN"
+                r"|(?:OPENAI|ANTHROPIC|CLAUDE|GEMINI|GROQ|MISTRAL|DEEPSEEK|COHERE|OPENROUTER|PERPLEXITY|HUGGING_?FACE|HF"
+                r"|REPLICATE|ELEVENLABS|RESEND|SENDGRID|MAILGUN)(?:_API)?_(?:KEY|TOKEN))"
+                r"(?:_(?:PROD|PRODUCTION|DEV|DEVELOPMENT|STAGING|TEST|LIVE|LOCAL|\d+))?(?![A-Za-z0-9_])")
+# The value, to hide it. Another variable, code or a type (`readonly VITE_X_SECRET: string`) stays in sight.
+_VALUE = (r"(?:['\"]?\s*[:=]\s*['\"]?(?P<secret>(?<=['\"])(?!\$\{|\$[A-Z_]+\b|\{\{|<)[^'\"\n]+"
+          r"|(?<!['\"])(?!\$\{|\$[A-Z_]+\b|[{(\[<]|(?:process|import|JSON|env|z)\.|string\b)[^\s'\",;]+))?")
+# A page or a switch about the password: VITE_RESET_PASSWORD, VITE_SHOW_PASSWORD, REACT_APP_NOT_SECRET.
+_ABOUT_SECRET = re.compile(r"(?:RESET|FORGOT|CHANGE|UPDATE|SHOW|HIDE|USE|HAS|IS|NO|NOT|ENABLE|DISABLE|REQUIRE|ALLOW|BY)_$")
 
 CODE_RULES = [
     _r("CS-INJ-016", "SQL with an interpolated variable", "HIGH", "CWE-89",
        r"(?i)\b(?:select\b[^\n]{0,60}?\bfrom|insert\s+into|update\s+[\w.`\"\[\]]+\s+set|delete\s+from)\b"  # codesentry:ignore
        r"[^\n]{0,120}?(?:[='\"(\s,]\$\{?[A-Za-z_]|#\{|\$\{[^}]+\})",
        "Use parameterized queries / prepared statements.", exts=PHP | JS | RUBY,
-       check=lambda m: "prepare(" not in m.string),
+       check=lambda m: "prepare(" not in m.string, confidence="MEDIUM"),
     # ------------------------------------------------------------ injection
     _r("CS-INJ-007", "Template built from user input (SSTI)", "MEDIUM", "CWE-1336",
        r"\brender_template_string\s*\(\s*(?![\"'])|\b(?:jinja2\.)?Template\s*\(\s*" + REQ,
-       "Render a fixed template file and pass user data as variables.", exts=PY),
+       "Render a fixed template file and pass user data as variables.", exts=PY, confidence="MEDIUM"),
     _r("CS-INJ-008", "Template engine fed with request data (SSTI)", "HIGH", "CWE-1336",
        r"\b(?:ejs\.render|pug\.render|Handlebars\.compile|_\.template|nunjucks\.renderString)\s*\(\s*" + REQ,
        "Never compile templates from user input; pass it as data.", exts=JS),
     _r("CS-INJ-009", "child_process exec with built string", "HIGH", "CWE-78",
        r"(?:child_process\.|(?<![\w.]))(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|[\"'][^\"']*[\"']\s*\+|\w+\s*\+)",
-       "Use execFile/spawn with an argument array and validate input.", exts=JS),
+       "Use execFile/spawn with an argument array and validate input.", exts=JS, confidence="MEDIUM"),
     _r("CS-INJ-010", "PHP command/eval call with request data", "HIGH", "CWE-78",
-       r"\b(?:eval|assert|system|passthru|shell_exec|exec|popen|proc_open|pcntl_exec)\s*\([^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)",
+       r"\b(?:eval|assert|system|passthru|shell_exec|exec|popen|proc_open|pcntl_exec)\s*\([^;\n]{0,300}\$_(?:GET|POST|REQUEST|COOKIE)",
        "Never pass request data to command or eval functions; use allow-lists and escapeshellarg.", exts=PHP),
     _r("CS-LFI-001", "include/require with request data", "HIGH", "CWE-98",
-       r"\b(?:include|require)(?:_once)?\b[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)",
+       r"\b(?:include|require)(?:_once)?\b[^;\n]{0,300}\$_(?:GET|POST|REQUEST|COOKIE)",
        "Map user choices to a fixed list of files instead of including the raw value.", exts=PHP),
     _r("CS-INJ-011", "MongoDB $where (server-side JavaScript)", "MEDIUM", "CWE-943",
        r"[\"']?\$where[\"']?\s*:",
-       "Avoid $where; use regular query operators.", exts=CODE_EXTS),
+       "Avoid $where; use regular query operators.", exts=CODE_EXTS, confidence="MEDIUM"),
     _r("CS-INJ-012", "Request body passed straight into a Mongo query", "HIGH", "CWE-943",
        r"\.(?:find|findOne|update|updateOne|updateMany|deleteOne|deleteMany|findOneAndUpdate)\s*\(\s*" + REQ + r"\b",
        "Pick and cast the fields you expect (strings) before querying; reject operator objects.", exts=JS),
     _r("CS-INJ-013", "LDAP filter built from variables", "MEDIUM", "CWE-90",
        r"(?i)\(\s*(?:uid|cn|sAMAccountName|userPrincipalName|mail)\s*=\s*[\"']?\s*(?:[\"']\s*\+|%s|\{|\$\{)",
-       "Escape the value with the LDAP library's filter-escape function.", exts=CODE_EXTS),
+       "Escape the value with the LDAP library's filter-escape function.", exts=CODE_EXTS, confidence="MEDIUM",
+       check=lambda m: not _ESCAPED.search(m.string, max(0, m.start() - 200), m.end() + 200)),
     _r("CS-INJ-014", "XPath query built from variables", "MEDIUM", "CWE-643",
        r"\.(?:xpath|selectNodes|selectSingleNode|evaluate)\s*\(\s*(?:f?(?:\"[^\"\n]*\"|'[^'\n]*')\s*(?:\+|%)|f(?:\"[^\"\n]*\{|'[^'\n]*\{))",
-       "Use parameterized XPath or validate the value strictly.", exts=CODE_EXTS),
+       "Use parameterized XPath or validate the value strictly.", exts=CODE_EXTS, confidence="MEDIUM"),
     _r("CS-INJ-015", "LLM output executed as code", "MEDIUM", "CWE-94",
-       r"\b(?:eval|exec|os\.system|subprocess\.(?:run|call|Popen|check_output))\s*\([^;\n]*(?:completion|llm_|gpt|chat_?response|ai_response|model_output|\.choices\[0\])",
-       "Treat model output as untrusted input: never execute it without validation or a sandbox.", exts=PY | JS),
+       r"\b(?:eval|exec|os\.system|subprocess\.(?:run|call|Popen|check_output))\s*\([^;\n]{0,300}(?:completion|llm_|gpt|chat_?response|ai_response|model_output|\.choices\[0\])",
+       "Treat model output as untrusted input: never execute it without validation or a sandbox.", exts=PY | JS, confidence="MEDIUM"),
     # ------------------------------------------------------------ XSS / DOM
     _r("CS-XSS-001", "dangerouslySetInnerHTML", "MEDIUM", "CWE-79",
        r"\bdangerouslySetInnerHTML\b",
-       "Render text normally or sanitize the HTML (e.g. DOMPurify) first.", exts=WEB),
+       "Render text normally or sanitize the HTML (e.g. DOMPurify) first.", exts=WEB, confidence="MEDIUM"),
     _r("CS-XSS-002", "Raw HTML binding (v-html / [innerHTML] / bypassSecurityTrust)", "MEDIUM", "CWE-79",
        r"\bv-html\s*=|\[innerHTML\]\s*=|\bbypassSecurityTrust(?:Html|Script|Url|ResourceUrl)\s*\(",
-       "Bind text instead, or sanitize before marking content as trusted.", exts=WEB),
+       "Bind text instead, or sanitize before marking content as trusted.", exts=WEB, confidence="MEDIUM"),
     _r("CS-XSS-003", "HTML-writing DOM sink with a variable", "LOW", "CWE-79",
        r"\.outerHTML\s*=(?!=)|\binsertAdjacentHTML\s*\(|\.html\s*\(\s*[A-Za-z_$][\w$.\[\]]*\s*\)",
-       "Use textContent, or sanitize the value before inserting HTML.", exts=WEB),
+       "Use textContent, or sanitize the value before inserting HTML.", exts=WEB, confidence="LOW"),
     _r("CS-XSS-004", "postMessage to any origin ('*')", "MEDIUM", "CWE-345",
-       r"\bpostMessage\s*\([^)]*,\s*[\"']\*[\"']\s*\)",
+       r"\bpostMessage\s*\([^)]{0,300},\s*[\"']\*[\"']\s*\)",
        "Send to the exact target origin instead of '*'.", exts=WEB),
     _r("CS-XSS-005", "message listener (check event.origin)", "LOW", "CWE-346",
        r"addEventListener\s*\(\s*[\"']message[\"']",
-       "Verify event.origin against an allow-list before using event.data.", exts=WEB),
+       "Verify event.origin against an allow-list before using event.data.", exts=WEB, confidence="LOW"),
+    _r("CS-XSS-006", "Request data in the HTML of the answer", "MEDIUM", "CWE-79",
+       r"\b(?:return|make_response\(|HttpResponse\(|HTMLResponse\(|Markup\(|mark_safe\()[^\n]{0,300}(?:\+|\{|%)\s{0,20}(?:\(\s{0,20})?request\.(?:args|form|values|GET|POST)\b",
+       "Put it in a template (render_template escapes it) or through markupsafe.escape first.",
+       exts=frozenset({".py"}), confidence="HIGH"),
     # ------------------------------------------------------------ redirects / SSRF / paths
     _r("CS-RED-001", "Client-side redirect from URL data", "MEDIUM", "CWE-601",
-       r"\b(?:window\.)?location(?:\.href|\.assign|\.replace)?\s*(?:=(?!=)|\()\s*[^;\n]*\b(?:location\.(?:hash|search)|document\.referrer|URLSearchParams)",
-       "Validate the target against an allow-list of paths/hosts before redirecting.", exts=WEB),
+       r"\b(?:window\.)?location(?:\.href|\.assign|\.replace)?\s*(?:=(?!=)|\()\s*[^;\n]{0,300}\b(?:location\.(?:hash|search)|document\.referrer|URLSearchParams)",
+       "Validate the target against an allow-list of paths/hosts before redirecting.", exts=WEB, confidence="MEDIUM"),
     _r("CS-RED-002", "Redirect to a request-controlled URL", "MEDIUM", "CWE-601",
        r"\b(?:redirect|res\.redirect|HttpResponseRedirect)\s*\(\s*" + REQ
-       + r"|\bsendRedirect\s*\(\s*request\.getParameter\(|header\s*\(\s*[\"']Location:[^)]*\$_(?:GET|POST|REQUEST)",
+       + r"|\bsendRedirect\s*\(\s*request\.getParameter\(|header\s*\(\s*[\"']Location:[^)]{0,300}\$_(?:GET|POST|REQUEST)",
        "Only redirect to relative paths or hosts on an allow-list.", exts=CODE_EXTS),
     _r("CS-SSR-001", "HTTP request to a request-controlled URL (SSRF)", "HIGH", "CWE-918",
        r"\b(?:requests\.(?:get|post|put|delete|head|request)|urllib\.request\.urlopen|urlopen|httpx\.(?:get|post)|fetch|axios(?:\.(?:get|post|request))?|got(?:\.(?:get|post))?|https?\.get)\s*\(\s*" + REQ,
@@ -83,25 +111,25 @@ CODE_RULES = [
        r"\b(?:open|send_file|send_from_directory|readFile|readFileSync|createReadStream|sendFile|download)\s*\(\s*" + REQ,
        "Resolve the path and check it stays inside the intended directory.", exts=PY | JS),
     _r("CS-PTH-002", "PHP file write/delete with request data", "HIGH", "CWE-22",
-       r"\b(?:file_put_contents|unlink|rename|copy|mkdir|rmdir)\s*\([^;\n]*\$_(?:GET|POST|REQUEST)",
+       r"\b(?:file_put_contents|unlink|rename|copy|mkdir|rmdir)\s*\([^;\n]{0,300}\$_(?:GET|POST|REQUEST)",
        "Use basename() plus a fixed directory and validate the name.", exts=PHP),
     _r("CS-UPL-001", "Upload saved under the client filename", "MEDIUM", "CWE-434",
-       r"\.save\s*\(\s*os\.path\.join\((?![^)]*secure_filename)[^)]*\.filename\b"
-       + r"|\bmove_uploaded_file\s*\([^;\n]*\$_FILES\[[^\]]+\]\[[\"']name[\"']\]",
-       "Generate the stored name yourself and check type/extension against an allow-list.", exts=PY | PHP),
+       r"\.save\s*\(\s*os\.path\.join\((?![^)]{0,300}secure_filename)[^)]{0,300}\.filename\b"
+       + r"|\bmove_uploaded_file\s*\([^;\n]{0,300}\$_FILES\[[^\]]+\]\[[\"']name[\"']\]",
+       "Generate the stored name yourself and check type/extension against an allow-list.", exts=PY | PHP, confidence="MEDIUM"),
     # ------------------------------------------------------------ web configuration
     _r("CS-CSR-001", "CSRF protection disabled", "MEDIUM", "CWE-352",
        r"\bcsrf_exempt\b|\bcsrf\.exempt\b|WTF_CSRF_ENABLED\s*=\s*False|\bcsrf\s*\(\s*\)\s*\.\s*disable\s*\(|\bcsrf\.disable\b",
        "Keep CSRF protection on and exempt only endpoints that truly need it.", exts=CODE_EXTS),
     _r("CS-COR-001", "CORS reflects the request Origin / allows null", "MEDIUM", "CWE-942",
-       r"Access-Control-Allow-Origin[^\n]*(?:request|req)\.(?:headers|header|get|META)|Access-Control-Allow-Origin[\"']?\s*[,:=]\s*[\"']?null\b",
+       r"Access-Control-Allow-Origin[^\n]{0,300}(?:request|req)\.(?:headers|header|get|META)|Access-Control-Allow-Origin[\"']?\s*[,:=]\s*[\"']?null\b",
        "Compare the Origin to an allow-list and echo only matching values.", exts=CODE_CFG),
     _r("CS-COR-002", "CORS allows every origin with credentials", "MEDIUM", "CWE-942",
-       r"\bcors\s*\(\s*\{[^}]*origin\s*:\s*true|CORS_ALLOW_ALL_ORIGINS\s*=\s*True|CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
+       r"\bcors\s*\(\s*\{[^}]{0,300}origin\s*:\s*true|CORS_ALLOW_ALL_ORIGINS\s*=\s*True|CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
        "List the trusted origins explicitly.", exts=CODE_EXTS),
     _r("CS-COR-003", "CORS wildcard origin", "LOW", "CWE-942",
        r"\b(?:allow_origins|CORS_ALLOWED_ORIGINS)\s*=\s*\[\s*[\"']\*[\"']|Access-Control-Allow-Origin[\"']?\s*[,:=]\s*[\"']\*",
-       "Use a wildcard only for public, credential-free resources.", exts=CODE_CFG),
+       "Use a wildcard only for public, credential-free resources.", exts=CODE_CFG, confidence="MEDIUM"),
     _r("CS-CFG-003", "Express 'trust proxy' set to true", "MEDIUM", "CWE-348",
        r"[\"']trust proxy[\"']\s*,\s*true\b",
        "Set it to the exact number of proxies or their addresses; X-Forwarded-For is spoofable.", exts=JS),
@@ -110,38 +138,46 @@ CODE_RULES = [
        "List your real hostnames to prevent Host-header attacks.", exts=PY),
     _r("CS-HST-001", "Host header used by the application", "LOW", "CWE-644",
        r"(?:headers|META)\s*\[\s*[\"'](?:Host|HTTP_HOST|X-Forwarded-Host|HTTP_X_FORWARDED_HOST)[\"']\s*\]|\breq\.headers\.host\b|\$_SERVER\[[\"']HTTP_(?:X_FORWARDED_)?HOST[\"']\]",
-       "Never build links (e.g. password reset) from the Host header; use a configured base URL.", exts=CODE_EXTS),
+       "Never build links (e.g. password reset) from the Host header; use a configured base URL.", exts=CODE_EXTS, confidence="LOW"),
     _r("CS-SES-001", "Session/CSRF cookie flag disabled", "MEDIUM", "CWE-614",
        r"(?i)\b(?:session_cookie_secure|csrf_cookie_secure|session_cookie_httponly|csrf_cookie_httponly)\s*=\s*False\b",
        "Enable Secure and HttpOnly on session cookies.", exts=PY),
     _r("CS-SES-002", "Cookie option httpOnly/secure set to false", "LOW", "CWE-1004",
-       r"(?i)\bhttp_?only\s*[:=]\s*false\b|\bsecure\s*:\s*false\b",
-       "Set httpOnly and secure to true for cookies that carry sessions.", exts=CODE_EXTS),
+       r"(?i)\bhttp_?only\s*[:=]\s*false\b|\bsecure\s*:\s*false\b|\bset_cookie\s*\([^\n;]{0,300}\bsecure\s*=\s*false\b"
+       r"|(?<!connector)\.(?:set)?(?:secure|httponly)\s*\(\s*false\s*\)",       # Java; a Tomcat connector is not a cookie
+       "Set httpOnly and secure to true for cookies that carry sessions.", exts=CODE_EXTS, confidence="MEDIUM"),
     _r("CS-GQL-001", "GraphQL introspection / playground enabled", "LOW", "CWE-200",
        r"\bintrospection\s*:\s*true|\bplayground\s*:\s*true|\bgraphiql\s*[:=]\s*(?:true|True)",
-       "Disable introspection and the playground in production.", exts=CODE_CFG),
+       "Disable introspection and the playground in production.", exts=CODE_CFG, confidence="MEDIUM"),
     _r("CS-PRO-001", "Deep merge of request data (prototype pollution)", "MEDIUM", "CWE-1321",
-       r"\b(?:_|lodash)\.(?:merge|mergeWith|defaultsDeep|set|setWith|zipObjectDeep)\s*\([^;\n]*\b(?:req|request)\.(?:body|query|params)\b",
+       r"\b(?:_|lodash)\.(?:merge|mergeWith|defaultsDeep|set|setWith|zipObjectDeep)\s*\([^;\n]{0,300}\b(?:req|request)\.(?:body|query|params)\b",
        "Whitelist keys before merging and reject __proto__/constructor/prototype.", exts=JS),
     _r("CS-LLM-001", "LLM API key exposed to the browser", "MEDIUM", "CWE-798",
        r"\bdangerouslyAllowBrowser\s*:\s*true",
        "Call the provider from your backend; never ship the key to the client.", exts=WEB),
+    _r("CS-PUB-001", "Secret in a variable that goes to the browser", "HIGH", "CWE-200",
+       _IN_BROWSER + r"(?P<name>\w{0,60}?(?<![A-Za-z0-9]))" + _SERVER_ONLY
+       + _VALUE,
+       "The prefix of the name puts its value in the JavaScript every visitor downloads. Rename it, read it "
+       "only on the server, and change the secret if the site was ever built with it.",
+       exts=CODE_CFG | WEB | frozenset({".dockerfile"}),
+       check=lambda m: not _ABOUT_SECRET.search(m.group("name"))),
     # ------------------------------------------------------------ auth / JWT
     _r("CS-JWT-001", "JWT signature not verified / 'none' allowed", "HIGH", "CWE-347",
-       r"algorithms?\s*[:=]\s*\[[^\]]*[\"'](?i:none)[\"']|verify_signature[\"']?\s*[:=]\s*False|jwt\.decode\([^)]*verify\s*=\s*False",
+       r"algorithms?\s*[:=]\s*\[[^\]]{0,300}[\"'](?i:none)[\"']|verify_signature[\"']?\s*[:=]\s*False|jwt\.decode\([^)]{0,300}verify\s*=\s*False",
        "Always verify the signature and pin the accepted algorithms.", exts=CODE_EXTS),
     _r("CS-JWT-002", "JWT expiry not enforced", "MEDIUM", "CWE-613",
        r"ignoreExpiration\s*:\s*true|verify_exp[\"']?\s*[:=]\s*False",
        "Keep expiry validation on.", exts=CODE_EXTS),
     _r("CS-JWT-003", "jwt.decode does not verify (jsonwebtoken)", "LOW", "CWE-347",
        r"\bjwt\.decode\s*\(",
-       "In jsonwebtoken, decode() skips verification; use jwt.verify() for authentication.", exts=JS),
+       "In jsonwebtoken, decode() skips verification; use jwt.verify() for authentication.", exts=JS, confidence="LOW"),
     # ------------------------------------------------------------ crypto / TLS
     _r("CS-CRY-004", "ECB cipher mode", "MEDIUM", "CWE-327",
-       r"\bMODE_ECB\b|Cipher\.getInstance\(\s*[\"']AES/ECB|[\"']aes-\d{3}-ecb[\"']|\bAES\.ECB\b|CipherMode\.ECB",
+       r"\bMODE_ECB\b|Cipher\.getInstance\(\s*\"AES(?:/ECB|\"\s*[,)])|[\"']aes-\d{3}-ecb[\"']|\bAES\.ECB\b|CipherMode\.ECB",
        "Use an authenticated mode such as AES-GCM.", exts=CODE_EXTS),
     _r("CS-CRY-005", "Broken cipher (DES/RC4/RC2/Blowfish)", "MEDIUM", "CWE-327",
-       r"\b(?:DES|DES3|ARC4|ARC2|Blowfish|RC4)\.new\s*\(|Cipher\.getInstance\(\s*[\"'](?:DES|DESede|RC4|RC2|Blowfish)\b|createCipher(?:iv)?\s*\(\s*[\"'](?:des|rc4|rc2|bf)|\bnew\s+(?:DESCryptoServiceProvider|RC2CryptoServiceProvider|TripleDESCryptoServiceProvider)\b",
+       r"\b(?:DES|DES3|ARC4|ARC2|Blowfish|RC4)\.new\s*\(|\b(?:Cipher|KeyGenerator|SecretKeyFactory)\.getInstance\(\s*\"(?:DES|DESede|RC4|ARCFOUR|RC2|Blowfish)\b|\"(?:DES|DESede|RC2|Blowfish)/\w{3,8}/\w{5,20}\"|createCipher(?:iv)?\s*\(\s*[\"'](?:des|rc4|rc2|bf)|\bnew\s+(?:DESCryptoServiceProvider|RC2CryptoServiceProvider|TripleDESCryptoServiceProvider)\b",
        "Use AES-GCM or ChaCha20-Poly1305.", exts=CODE_EXTS),
     _r("CS-CRY-006", "crypto.createCipher (no IV, deprecated)", "MEDIUM", "CWE-327",
        r"\bcrypto\.createCipher\s*\(",
@@ -150,9 +186,14 @@ CODE_RULES = [
        r"(?i)(?:hashlib\.(?:md5|sha1|sha256|sha512)|createHash\s*\(\s*[\"'](?:md5|sha1|sha256|sha512)[\"']\s*\)\s*\.update|\bmd5|\bsha1)\s*\([^;\n]{0,80}passw(?:or)?d",
        "Hash passwords with bcrypt, scrypt or Argon2.", exts=PY | JS | PHP | JAVA),
     _r("CS-CRY-008", "Predictable RNG for a token/secret", "LOW", "CWE-338",
-       r"(?i)(?:token|password|passwd|secret|nonce|csrf|session|otp|api_?key)\w{0,40}\s*[:=].*\b(?:Math\.random|mt_rand|(?<![\w.])rand|uniqid|new\s+Random)\s*\(",
+       _SECRET_NAME + r".{0,200}\b(?:Math\.random|mt_rand|(?<![\w.])rand|uniqid|new\s+(?:java\.util\.)?Random)\s*\(",
        "Use a cryptographically secure generator (crypto.randomBytes, random_bytes, SecureRandom).",
-       exts=JS | PHP | JAVA),
+       exts=JS | PHP | JAVA, confidence="MEDIUM"),
+    _r("CS-CRY-009", "Predictable random numbers", "LOW", "CWE-338",
+       r"\bnew\s+(?:java\.util\.)?Random\s*\(|\bMath\.random\s*\(|(?<![\w.])(?:kotlin\.random\.)?Random\.next[A-Z]\w*\s*\(",
+       "Fine for games and tests. For a token, a password or a key, use java.security.SecureRandom.",
+       exts=JAVA, confidence="LOW",
+       check=lambda m: not _SECRET_BEFORE.search(m.string, max(0, m.start() - 200), m.start())),   # that is CS-CRY-008
     _r("CS-TLS-001", "TLS certificate/hostname checks disabled", "HIGH", "CWE-295",
        r"ssl\._create_unverified_context|\bCERT_NONE\b|check_hostname\s*=\s*False|NODE_TLS_REJECT_UNAUTHORIZED[\"']?\s*[\]=:]\s*[\"']?0|\bTrustAllCerts\b|ALLOW_ALL_HOSTNAME_VERIFIER|NoopHostnameVerifier|ServerCertificateValidationCallback\s*\+?=\s*\([^)]*\)\s*=>\s*true|CURLOPT_SSL_VERIFY(?:PEER|HOST)\s*,\s*(?:false|0)\b",
        "Keep verification on and trust the right CA instead of disabling checks.", exts=CODE_CFG),
@@ -161,35 +202,35 @@ CODE_RULES = [
        r"\bunserialize\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)",
        "Use json_decode; never unserialize user input.", exts=PHP),
     _r("CS-DES-004", "unserialize() without allowed_classes", "MEDIUM", "CWE-502",
-       r"\bunserialize\s*\((?!\s*\$_(?:GET|POST|REQUEST|COOKIE))(?![^;\n]*allowed_classes)",
-       "Pass ['allowed_classes' => false] or switch to JSON.", exts=PHP),
+       r"\bunserialize\s*\((?!\s*\$_(?:GET|POST|REQUEST|COOKIE))(?![^;\n]{0,300}allowed_classes)",
+       "Pass ['allowed_classes' => false] or switch to JSON.", exts=PHP, confidence="MEDIUM"),
     _r("CS-DES-005", "Java XMLDecoder / Jackson default typing", "HIGH", "CWE-502",
        r"\bnew\s+XMLDecoder\s*\(|\b(?:enableDefaultTyping|activateDefaultTyping)\s*\(",
-       "Avoid polymorphic deserialization of untrusted data; use explicit types.", exts=JAVA),
+       "Avoid polymorphic deserialization of untrusted data; use explicit types.", exts=JAVA, confidence="MEDIUM"),
     _r("CS-DES-006", "Java ObjectInputStream / SnakeYAML load", "MEDIUM", "CWE-502",
        r"\bnew\s+ObjectInputStream\s*\(|\bnew\s+Yaml\s*\(\s*\)\s*\.\s*load",
-       "Use a serialization filter (ObjectInputFilter) or SafeConstructor.", exts=JAVA),
+       "Use a serialization filter (ObjectInputFilter) or SafeConstructor.", exts=JAVA, confidence="MEDIUM"),
     _r("CS-DES-007", ".NET unsafe formatter / TypeNameHandling", "HIGH", "CWE-502",
        r"\b(?:BinaryFormatter|NetDataContractSerializer|LosFormatter|SoapFormatter|ObjectStateFormatter)\b|TypeNameHandling\s*(?:=|\.)\s*(?:TypeNameHandling\.)?(?:All|Auto|Objects|Arrays)\b",
-       "Use System.Text.Json or a binder that restricts types.", exts=CS),
+       "Use System.Text.Json or a binder that restricts types.", exts=CS, confidence="MEDIUM"),
     _r("CS-DES-008", "ViewState MAC/encryption disabled", "HIGH", "CWE-642",
        r"(?i)enableViewStateMac\s*=\s*[\"']?false|ViewStateEncryptionMode\s*=\s*[\"']?Never|validation\s*=\s*[\"']None[\"']",
        "Keep ViewState MAC on and encrypt it; never disable validation.",
        exts=frozenset({".config", ".aspx"})),
     _r("CS-DES-009", "Ruby Marshal/YAML load", "MEDIUM", "CWE-502",
        r"\b(?:Marshal\.load|Marshal\.restore|YAML\.load|Psych\.load)\s*\(",
-       "Use JSON or YAML.safe_load.", exts=RUBY),
+       "Use JSON or YAML.safe_load.", exts=RUBY, confidence="MEDIUM"),
     _r("CS-DES-010", "Unsafe Python (de)serializer", "MEDIUM", "CWE-502",
        r"\byaml\.(?:unsafe_load|unsafe_load_all|full_load)\s*\(|\b(?:dill|cloudpickle|jsonpickle)\.(?:loads?|decode)\s*\(|\bmarshal\.loads?\s*\(|\bshelve\.open\s*\(",
-       "Do not load untrusted data with these; use JSON.", exts=PY),
+       "Do not load untrusted data with these; use JSON.", exts=PY, confidence="MEDIUM"),
     _r("CS-DES-011", "node-serialize usage", "HIGH", "CWE-502",
        r"require\s*\(\s*[\"']node-serialize[\"']\s*\)|\bserialize\.unserialize\s*\(",
        "node-serialize executes code on unserialize; use JSON.", exts=JS),
     # ------------------------------------------------------------ XXE
     _r("CS-XXE-001", "XML external entities enabled", "HIGH", "CWE-611",
-       r"LIBXML_NOENT|libxml_disable_entity_loader\s*\(\s*(?:false|0)|resolve_entities\s*=\s*True|\bnoent\s*:\s*true|DtdProcessing\s*=\s*DtdProcessing\.Parse|XmlResolver\s*=\s*new\s+XmlUrlResolver|setFeature\s*\(\s*\"[^\"]*external-(?:general|parameter)-entities\"\s*,\s*true\s*\)|\bsetExpandEntityReferences\s*\(\s*true|<!ENTITY\s+\w+\s+SYSTEM",
+       r"LIBXML_NOENT|libxml_disable_entity_loader\s*\(\s*(?:false|0)|resolve_entities\s*=\s*True|feature_external_[gp]es\s*,\s*(?:True|1)\b|\bnoent\s*:\s*true|DtdProcessing\s*=\s*DtdProcessing\.Parse|XmlResolver\s*=\s*new\s+XmlUrlResolver|setFeature\s*\(\s*\"[^\"]*external-(?:general|parameter)-entities\"\s*,\s*true\s*\)|\bsetExpandEntityReferences\s*\(\s*true|<!ENTITY\s+\w+\s+SYSTEM",
        "Disable DTDs and external entities in the XML parser.", exts=CODE_EXTS | frozenset({".xml"})),
     _r("CS-XXE-002", "Java XML factory (check XXE hardening)", "LOW", "CWE-611",
        r"\b(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory)\.newInstance\s*\(",
-       "Set disallow-doctype-decl / secure processing right after creating the factory.", exts=JAVA),
+       "Set disallow-doctype-decl / secure processing right after creating the factory.", exts=JAVA, confidence="LOW"),
 ]

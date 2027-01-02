@@ -3,19 +3,16 @@
 # Reads `git log -p` of a local repository; never runs anything from the repo.
 
 import os
-import re
-import subprocess
-from typing import Iterable, List, Optional, Set, Tuple
+from typing import Dict, Iterable, List, Set, Tuple
 
-from .scan_engine import Finding, _scan_lines, _excluder, read_ignore_file
+from .git_read import COMMIT, PATCH, GitError, read_patch, run_git
+from .scan_engine import Finding, _scan_lines, _excluder, by_importance, file_kind, read_ignore_file
 from .rules_db import SEVERITY_ORDER
 
 MAX_COMMITS = 5000
 MAX_BYTES = 100_000_000
 MAX_LINE = 2000
-TIMEOUT = 120
 _SKIP_DIRS = {"node_modules", "venv", ".venv", "__pycache__", "dist", "build", "target", ".tox"}
-_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
 
 
 class HistoryError(Exception):
@@ -27,27 +24,17 @@ def is_git_repo(path: str) -> bool:
 
 
 def _git_log(path: str) -> str:
-    # The scanned folder may come from someone else (a zip with its .git inside), and git reads that
-    # folder's own .git/config. log.showSignature makes `git log` verify signed commits by running
-    # gpg.program, which that config can point anywhere: switch it off, like the clone switches off hooks.
-    cmd = ["git", "-c", "core.quotepath=off", "-c", "log.showSignature=false", "log", "--all", "--reverse",
-           "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", f"-n{MAX_COMMITS}",
-           "--format=@@commit %H", "--", "."]
     try:
-        out = subprocess.run(cmd, cwd=path, capture_output=True, timeout=TIMEOUT,
-                             env={**os.environ, "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"})
-    except FileNotFoundError as exc:
-        raise HistoryError("git is not installed") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise HistoryError("reading the history took too long") from exc
-    if out.returncode != 0:
-        raise HistoryError("could not read the git history")
-    if len(out.stdout) > MAX_BYTES:
+        out = run_git(path, "-c", "log.showRoot=true", "log", "--all", "--reverse", *PATCH,
+                      f"-n{MAX_COMMITS}", f"--format={COMMIT}%H", "--", ".")
+    except GitError as exc:
+        raise HistoryError(f"could not read the git history: {exc}") from exc
+    if len(out) > MAX_BYTES:
         raise HistoryError("the history is too large to scan")
-    return out.stdout.decode("utf-8", errors="replace")
+    return out.decode("utf-8", errors="replace")
 
 
-def _is_excluded(excluded, root: str, file: str) -> bool:
+def is_excluded(excluded, root: str, file: str) -> bool:
     """The file itself or any folder above it matches an exclude pattern (e.g. `tests`)."""
     parts = file.split("/")
     return any(excluded(os.path.join(root, *parts[:i])) for i in range(1, len(parts) + 1))
@@ -56,60 +43,42 @@ def _is_excluded(excluded, root: str, file: str) -> bool:
 def scan_history(path: str, current: Iterable[Finding] = (), min_severity: str = "LOW",
                  exclude_globs: Iterable[str] = (), use_ignore_file: bool = True) -> List[Finding]:
     """Secret findings in lines that were ever added to the repo, reported once at the commit
-    that added them. Honors --exclude and .codesentryignore like the normal scan. Secrets still present in the current files are skipped: the normal scan
-    already reports those."""
+    that added them. Honors --exclude and .codesentryignore like the normal scan. Secrets still
+    present in the current files are skipped: the normal scan already reports those. Secrets are
+    compared by their fingerprint, not by the masked snippet, so the old value of a secret that was
+    changed in place is reported."""
     root = os.path.abspath(path)
-    # Secrets are compared by the hash of their value, not by the masked snippet: two different keys
-    # under the same name mask to the same 'api_key = "****"'.
-    still_here: Set[Tuple[str, str]] = {
-        (os.path.relpath(f.file, root).replace(os.sep, "/"), f.fingerprint or f.snippet) for f in current}
+    still_here: Set[Tuple[str, str]] = set()
+    for f in current:
+        rel = os.path.relpath(f.file, root).replace(os.sep, "/")
+        still_here |= {(rel, f.fingerprint), (rel, f.rule_id)}      # rule_id: see below
     threshold = SEVERITY_ORDER[min_severity]
     globs = list(exclude_globs) + (read_ignore_file(root) if use_ignore_file else [])
     excluded = _excluder(root, globs)
     found: List[Finding] = []
     seen: Set[Tuple[str, str, str]] = set()
-    commit = ""
-    file: Optional[str] = None
-    lines: List[str] = []
-    numbers: List[int] = []
-
-    def flush() -> None:
-        if file and lines:
-            ext = os.path.splitext(file)[1].lower()
-            if os.path.basename(file).startswith(".env"):
-                ext = ".env"
-            for f in _scan_lines(lines, ext, file):
-                if not f.rule_id.startswith("CS-SEC") or SEVERITY_ORDER[f.severity] < threshold:
-                    continue
-                same = f.fingerprint or f.snippet
-                key = (f.rule_id, file, same)
-                if key in seen or (file, same) in still_here:
-                    continue
-                seen.add(key)
-                f.line = numbers[f.line - 1]
-                f.file = f"{file} (commit {commit[:7]})"
-                f.fix += " It stays in the git history: revoke or rotate it."
-                found.append(f)
-
-    num = 0
-    for raw in _git_log(root).splitlines():
-        if raw.startswith("@@commit "):
-            flush(); lines, numbers, file = [], [], None
-            commit = raw[9:].strip()
-        elif raw.startswith("diff --git "):
-            flush(); lines, numbers, file = [], [], None
-        elif raw.startswith("+++ "):
-            target = raw[4:]
-            file = target[2:] if target.startswith("b/") else None
-            if file and (set(file.split("/")) & _SKIP_DIRS or _is_excluded(excluded, root, file)):
-                file = None
-        elif raw.startswith("@@"):
-            m = _HUNK.match(raw)
-            num = int(m.group(1)) if m else 0
-        elif raw.startswith("+") and file:
-            if len(raw) <= MAX_LINE:
-                lines.append(raw[1:]); numbers.append(num)
-            num += 1
-    flush()
-    found.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line))
+    skip: Dict[str, bool] = {}
+    for commit, file, start, added in read_patch(_git_log(root)):
+        if file not in skip:
+            skip[file] = bool(set(file.split("/")) & _SKIP_DIRS) or is_excluded(excluded, root, file)
+        if skip[file]:
+            continue
+        # One hunk at a time: a private key does not go on in the next one.
+        numbers = [start + i for i, line in enumerate(added) if len(line) < MAX_LINE]
+        lines = [line for line in added if len(line) < MAX_LINE]
+        for f in _scan_lines(lines, file_kind(file), file, file):
+            if not f.rule_id.startswith("CS-SEC") or SEVERITY_ORDER[f.severity] < threshold:
+                continue
+            # No fingerprint: the diff has the BEGIN line of a private key but not the whole key.
+            # Which key it is can't be told, so one still in the file is taken to be the same.
+            secret = f.fingerprint or f.rule_id
+            key = (f.rule_id, file, secret)
+            if key in seen or (file, secret) in still_here:
+                continue
+            seen.add(key)
+            f.line = numbers[f.line - 1]
+            f.file = f"{file} (commit {commit[:7]})"
+            f.fix += " It stays in the git history: revoke or rotate it."
+            found.append(f)
+    found.sort(key=by_importance)
     return found

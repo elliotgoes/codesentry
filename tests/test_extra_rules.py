@@ -6,6 +6,7 @@ import pytest
 
 from codesentry.scan_engine import scan_file
 from codesentry.rules_db import RULES
+from codesentry.rules_tokens import TOKEN_RULES
 
 A = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"  # invented filler, 32 chars
 HEX32 = "0123456789abcdef" * 2
@@ -33,6 +34,8 @@ CASES = [
     ("CS-SEC-020", "a.txt", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n", None),
     ("CS-SEC-021", "a.py", _tok('h = {"Authorization": "Basic ', "dXNlcjpwYXNzd29yZDEyMw==", '"}\n'), 'h = {"Authorization": "Bearer " + t}\n'),
     ("CS-SEC-022", "web.config", _tok('<machineKey validationKey="', HEX32, '" decryptionKey="x" />\n'), '<machineKey validationKey="AutoGenerate" />\n'),
+    ("CS-SEC-024", "a.php", "return ['password' => 'Sup3rS3cretPw99'];\n", "return ['password' => 'required|string|min:8'];\n"),
+    ("CS-SEC-025", ".netrc", _tok("machine git.internal login me password ", A, "\n"), "machine git.internal login me\n"),
     # ---- injection
     ("CS-INJ-007", "a.py", "return render_template_string(request.args['t'])\n", 'return render_template_string("<p>hi</p>")\n'),
     ("CS-INJ-008", "a.js", "res.send(ejs.render(req.query.tpl))\n", "res.render('index', {q: req.query.q})\n"),
@@ -51,6 +54,7 @@ CASES = [
     ("CS-XSS-003", "a.js", "el.insertAdjacentHTML('beforeend', html)\n", "el.textContent = t\n"),
     ("CS-XSS-004", "a.js", "w.postMessage(data, '*')\n", "w.postMessage(data, 'https://app.example.org')\n"),
     ("CS-XSS-005", "a.js", "window.addEventListener('message', h)\n", "window.addEventListener('click', h)\n"),
+    ("CS-XSS-006", "a.py", "make_response('<p>' + request.args['q'])\n", "render_template('a.html', q=request.args['q'])\n"),
     ("CS-RED-001", "a.js", "location.href = new URLSearchParams(location.search).get('next')\n", "location.href = '/home'\n"),
     ("CS-RED-002", "a.py", "return redirect(request.args.get('next'))\n", "return redirect(url_for('home'))\n"),
     ("CS-SSR-001", "a.py", "r = requests.get(request.args['url'])\n", "r = requests.get('https://api.internal/x')\n"),
@@ -68,18 +72,40 @@ CASES = [
     ("CS-HST-001", "a.py", "h = request.META['HTTP_HOST']\n", "h = settings.BASE_URL\n"),
     ("CS-SES-001", "a.py", "SESSION_COOKIE_SECURE = False\n", "SESSION_COOKIE_SECURE = True\n"),
     ("CS-SES-002", "a.js", "res.cookie('s', v, {httpOnly: false})\n", "res.cookie('s', v, {httpOnly: true})\n"),
+    ("CS-SES-002", "A.java", "cookie.setSecure(false);\n", "connector.setSecure(false); cookie.setSecure(true);\n"),
+    ("CS-SES-002", "B.java", "ResponseCookie.from(n, v).httpOnly(false)\n", "ResponseCookie.from(n, v).httpOnly(true)\n"),
+    ("CS-SES-002", "a.py", "r.set_cookie('s', v, secure=False)\n", "r.set_cookie('s', v, secure=True); Client(h, secure=False)\n"),
     ("CS-GQL-001", "a.js", "new ApolloServer({introspection: true})\n", "new ApolloServer({introspection: false})\n"),
     ("CS-PRO-001", "a.js", "_.merge(cfg, req.body)\n", "_.merge(cfg, defaults)\n"),
+    ("CS-PUB-001", "a.ts", "const k = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY\n", "const k = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY\n"),
+    ("CS-PUB-001", "b.ts", "call(import.meta.env.VITE_OPENAI_API_KEY)\n", "call(import.meta.env.VITE_FIREBASE_API_KEY)\n"),
+    ("CS-PUB-001", "a.env", "REACT_APP_JWT_SECRET_PROD=x\n", "JWT_SECRET_PROD=x\nMY_VITE_SECRET=x\n"),
+    ("CS-PUB-001", "c.env", "VITE_AWS_SECRET_ACCESS_KEY=x\n", "VITE_SECRET_ROUTE=x\nVITE_ADMIN_USER=x\nVITE_MAPBOX_TOKEN=x\n"),
+    ("CS-PUB-001", "b.env", "PUBLIC_API_SECRET=x\n", "PUBLIC_API_URL=x\nREPUBLIC_SECRET=x\n"),
+    ("CS-PUB-001", "a.js", "const a = env.PUBLIC_API_SECRET\n", "const PUBLIC_API_SECRET = readKey()\n"),
+    ("CS-PUB-001", "a.svelte", "import { PUBLIC_API_SECRET } from '$env/static/public'\n", "import { API_SECRET } from '$env/static/private'\n"),
+    ("CS-PUB-001", "a.yml", "  VITE_ADMIN_PASSWORD: ${{ secrets.ADMIN }}\n", "  VITE_PASSWORD_REQUIRED: true\n  VITE_SHOW_PASSWORD: true\n"),
+    ("CS-PUB-001", "Dockerfile", "ARG EXPO_PUBLIC_WALLET_PRIVATE_KEY\n", "ARG EXPO_PUBLIC_KEY\nARG VITE_SECRETSTORE_REPO\n"),
     ("CS-LLM-001", "a.ts", "new OpenAI({dangerouslyAllowBrowser: true})\n", "new OpenAI()\n"),
     # ---- JWT / crypto
     ("CS-JWT-001", "a.py", "jwt.decode(t, options={'verify_signature': False})\n", "jwt.decode(t, key, algorithms=['HS256'])\n"),
     ("CS-JWT-002", "a.js", "jwt.verify(t, k, {ignoreExpiration: true})\n", "jwt.verify(t, k)\n"),
     ("CS-JWT-003", "a.js", "const c = jwt.decode(token)\n", "const c = jwt.verify(token, k)\n"),
+    ("CS-CRY-001", "a.py", "h = hashlib.new('md5', data)\n", "h = hashlib.new('sha256', data)\n"),
+    ("CS-CRY-001", "b.py", "h = hashlib.sha1(data)\n", "h = hashlib.sha1(data, usedforsecurity=False)\n"),
+    ("CS-CRY-001", "A.java", 'MessageDigest.getInstance("SHA")\n', 'MessageDigest.getInstance("SHA-256")\n'),
     ("CS-CRY-004", "a.py", "AES.new(k, AES.MODE_ECB)\n", "AES.new(k, AES.MODE_GCM)\n"),
+    ("CS-CRY-004", "A.java", 'Cipher.getInstance("AES");\n', 'KeyGenerator.getInstance("AES"); Cipher.getInstance("AES/GCM/NoPadding");\n'),
+    ("CS-CRY-005", "A.java", 'KeyGenerator.getInstance("DES")\n', 'KeyGenerator.getInstance("AES")\n'),
+    ("CS-CRY-005", "B.java", '    "DES/CBC/PKCS5Padding",\n', '    "AES/CBC/PKCS5Padding", "DES/3DES guide"\n'),
     ("CS-CRY-005", "a.py", "DES.new(k, DES.MODE_CBC, iv)\n", "AES.new(k, AES.MODE_GCM)\n"),
     ("CS-CRY-006", "a.js", "const c = crypto.createCipher('aes192', pw)\n", "const c = crypto.createCipheriv('aes-256-gcm', k, iv)\n"),
     ("CS-CRY-007", "a.py", "h = hashlib.sha256(password.encode()).hexdigest()\n", "h = bcrypt.hashpw(password, salt)\n"),
     ("CS-CRY-008", "a.js", "const token = Math.random().toString(36)\n", "const token = crypto.randomBytes(16)\n"),
+    ("CS-CRY-008", "A.java", "int otp = new java.util.Random().nextInt();\n", "int otp = new java.security.SecureRandom().nextInt();\n"),
+    ("CS-CRY-009", "A.java", "int n = new java.util.Random().nextInt();\n", "int n = new SecureRandom().nextInt(); myRandom.nextInt();\n"),
+    ("CS-CRY-009", "B.java", "double d = Math.random();\n", "String token = a + Math.random();\n"),          # the line of CS-CRY-008
+    ("CS-CRY-009", "a.kt", "val n = Random.nextInt(10)\n", "val n = SecureRandom().nextInt(10)\n"),
     ("CS-TLS-001", "a.py", "ctx = ssl._create_unverified_context()\n", "ctx = ssl.create_default_context()\n"),
     # ---- deserialization / XML
     ("CS-DES-003", "a.php", "$o = unserialize($_COOKIE['d']);\n", "$o = json_decode($d);\n"),
@@ -144,6 +170,7 @@ def test_every_new_rule_has_a_test_case():
     tested = {c[0] for c in CASES}
     new = {r.id for r in RULES} - {
         r.id for r in RULES if r.id.startswith("CS-") and r.id in _ORIGINAL_IDS}
+    new -= {r.id for r in TOKEN_RULES}  # one or more examples for each in test_tokens.py
     assert new <= tested, f"rules without a test: {sorted(new - tested)}"
 
 
@@ -156,6 +183,21 @@ def test_secret_in_new_rule_is_masked(tmp_path):
     line = _tok('k = "sk_', 'live_', A[:26], '"\n')
     [hit] = _hits(tmp_path, "a.py", line, "CS-SEC-009")
     assert hit.snippet.count("****") == 1 and A[:26] not in hit.snippet
+
+
+@pytest.mark.parametrize("line,shown", [
+    ("VITE_ADMIN_PASSWORD=abc", "VITE_ADMIN_PASSWORD=****"),                     # too short for the secret rules
+    ('VITE_ADMIN_PASSWORD="a b $c"', 'VITE_ADMIN_PASSWORD="****"'),
+    ("VITE_X_SECRET: '$ec1'", "VITE_X_SECRET: '****'"),
+    ("VITE_X_SECRET=${X_SECRET}", "VITE_X_SECRET=${X_SECRET}"),                 # another variable, not a value
+    ("VITE_X_SECRET: ${{ secrets.X }}", "VITE_X_SECRET: ${{ secrets.X }}"),
+    ('VITE_X_SECRET="$X_SECRET"', 'VITE_X_SECRET="$X_SECRET"'),
+    ("VITE_X_SECRET: process.env.X,", "VITE_X_SECRET: process.env.X,"),
+    ("readonly VITE_X_SECRET: string", "readonly VITE_X_SECRET: string"),
+])
+def test_browser_secret_hides_the_value_next_to_the_name(tmp_path, line, shown):
+    [hit] = _hits(tmp_path, "a.yml", line + "\n", "CS-PUB-001")
+    assert hit.snippet == shown
 
 
 # Rules that existed before the extra packs (kept so the coverage check above stays meaningful).

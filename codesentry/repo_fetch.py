@@ -9,8 +9,7 @@ import subprocess
 import tempfile
 from typing import List, Optional, Tuple
 
-from .scan_engine import Finding, SkippedFile, scan, MAX_FILE_BYTES
-from .rules_db import SEVERITY_ORDER
+from .scan_engine import Finding, Ignored, SkippedFile, scan, by_importance, MAX_FILE_BYTES
 from .deps_check import check_deps, find_manifests, not_checked_warning, DepsError
 
 _URL = re.compile(
@@ -124,11 +123,13 @@ def _drop_links_and_git(root: str) -> None:
 def scan_repo(link: str, min_severity: str = "LOW", exclude_globs=(),
               max_file_bytes: Optional[int] = MAX_FILE_BYTES,
               skipped: Optional[List[SkippedFile]] = None, keep: bool = False,
-              deps: bool = False, warnings: Optional[List[str]] = None) -> List[Finding]:
+              deps: bool = False, warnings: Optional[List[str]] = None,
+              ignored: Optional[List[Ignored]] = None, jobs: Optional[int] = 1) -> List[Finding]:
     """Findings for a GitHub repo, with paths shown as owner/repo/path. The clone is
     deleted afterwards, unless keep=True: then it stays in downloads_dir() until
     delete_download(). deps=True also checks pinned dependencies online
-    (OSV.dev); a failure is added to `warnings`. The repo's own .codesentryignore is not honored."""
+    (OSV.dev); a failure is added to `warnings`. The repo's own .codesentryignore is not honored;
+    what comments in its code silence goes to `ignored`."""
     parsed = parse_repo_url(link)
     if not parsed:
         raise RepoError("not a GitHub repository link (expected https://github.com/owner/repo)")
@@ -150,7 +151,9 @@ def scan_repo(link: str, min_severity: str = "LOW", exclude_globs=(),
         _clone(_clone_url(owner, repo), root, ref)
         _drop_links_and_git(root)
         inner: List[SkippedFile] = []
-        found = scan([root], exclude_globs, min_severity, max_file_bytes, inner, use_ignore_file=False)
+        silenced: List[Ignored] = []
+        found = scan([root], exclude_globs, min_severity, max_file_bytes, inner, use_ignore_file=False,
+                     ignored=silenced, jobs=jobs)
         prefix = f"{owner}/{repo}"
 
         def shown(p: str) -> str:
@@ -165,11 +168,13 @@ def scan_repo(link: str, min_severity: str = "LOW", exclude_globs=(),
                     warnings.append(f"dependency check failed: {exc}")
             if unchecked and warnings is not None:
                 warnings.append(not_checked_warning(unchecked))
-        found.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.file, x.line, x.column))
-        for f in found:
+        found.sort(key=by_importance)
+        for f in found + [i.finding for i in silenced]:
             f.file = shown(f.file)
         if skipped is not None:
             skipped.extend(SkippedFile(shown(s.file), s.reason) for s in inner)
+        if ignored is not None:
+            ignored.extend(silenced)
         return found
     except BaseException:
         if keep and os.path.isdir(root):

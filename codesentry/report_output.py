@@ -5,30 +5,66 @@ import html
 import json
 from datetime import datetime, timezone
 from typing import List, Sequence
+from urllib.parse import quote
 
-from .scan_engine import Finding, SkippedFile
+from .scan_engine import Finding, Ignored, SkippedFile, file_kind
 from .rules_db import RULES, SEVERITY_ORDER
+from .rules_examples import EXAMPLES, right_way
 
 _SARIF_LEVEL = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
+_RULE_BY_ID = {r.id: r for r in RULES}
+# The name that Markdown gives to a language, when it is not its extension.
+_MARKDOWN = {".py": "python", ".js": "javascript", ".yml": "yaml", ".rb": "ruby", ".cs": "csharp", ".sh": "bash",
+             ".tf": "hcl", ".config": "xml", ".env": "ini"}
 
 
-def as_text(findings: List[Finding]) -> str:
+def ignored_summary(ignored: Sequence[Ignored]) -> str:
+    """One line on the findings that comments in the code silence. Empty when there are none."""
+    if not ignored:
+        return ""
+    bare = sum(1 for i in ignored if not i.reason)
+    return f"Ignored by comments in the code: {len(ignored)}" + (f" ({bare} without a reason)" if bare else "")
+
+
+def as_text(findings: List[Finding], notes: Sequence[str] = ()) -> str:
+    """`notes`: lines for the end, about what is not in the list."""
     if not findings:
-        return "No issues found."
+        return "\n".join(["No issues found.", *notes])
     out = []
     for f in findings:
         out.append(f"[{f.severity}] {f.rule_id} {f.file}:{f.line}")
-        out.append(f"    {f.name} ({f.cwe})")
+        out.append(f"    {f.name} ({f.cwe}), confidence: {f.confidence}")
         out.append(f"    > {f.snippet}")
         out.append(f"    fix: {f.fix}")
     counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITY_ORDER}
     out.append(f"\nTotal: {len(findings)} | HIGH: {counts['HIGH']} | "
                f"MEDIUM: {counts['MEDIUM']} | LOW: {counts['LOW']}")
-    return "\n".join(out)
+    return "\n".join(out + list(notes))
 
 
 def as_json(findings: List[Finding]) -> str:
     return json.dumps([f.to_dict() for f in findings], indent=2, ensure_ascii=False)
+
+
+def _uri(file: str) -> str:
+    """The file as SARIF wants it: a space, a # or a % in the name would make it another address."""
+    if "://" in file:           # a page of --site
+        return file
+    return quote(file.replace("\\", "/"), safe="/:@!$&'()*+,;=~", errors="surrogateescape")
+
+
+def _sarif_help(rule) -> dict:
+    """What GitHub shows next to an alert: the advice, and the line to write instead of the reported one."""
+    parts = [rule.fix]
+    for kind, (bad, good) in EXAMPLES.get(rule.id, {}).items():
+        fence = "```" + _MARKDOWN.get(kind, kind[1:])
+        parts += [f"Instead of\n\n{fence}\n{bad}\n```", f"write\n\n{fence}\n{good}\n```"]
+    return {"text": rule.fix, **({"markdown": "\n\n".join(parts)} if len(parts) > 1 else {})}
+
+
+def _sarif_message(f: Finding) -> str:
+    _, at, commit = f.file.partition(" (commit ")       # only in what --history finds
+    return f"{f.name}{at}{commit}. {f.fix}"
 
 
 def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFile] = ()) -> str:
@@ -36,15 +72,16 @@ def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFil
         "id": r.id,
         "name": r.name,
         "shortDescription": {"text": r.name},
-        "help": {"text": r.fix},
-        "properties": {"tags": [r.cwe]},
+        "help": _sarif_help(r),
+        "properties": {"tags": [r.cwe], "precision": r.confidence.lower()},
     } for r in RULES]
     results = [{
         "ruleId": f.rule_id,
         "level": _SARIF_LEVEL[f.severity],
-        "message": {"text": f"{f.name}. {f.fix}"},
+        "message": {"text": _sarif_message(f)},
+        "properties": {"confidence": f.confidence},
         "locations": [{"physicalLocation": {
-            "artifactLocation": {"uri": f.file.replace("\\", "/")},
+            "artifactLocation": {"uri": _uri(f.file)},
             "region": {"startLine": f.line, "startColumn": f.column},
         }}],
     } for f in findings]
@@ -60,7 +97,7 @@ def as_sarif(findings: List[Finding], version: str, skipped: Sequence[SkippedFil
                 "level": "warning",
                 "message": {"text": f"File not scanned: {s.reason}."},
                 "locations": [{"physicalLocation": {
-                    "artifactLocation": {"uri": s.file.replace("\\", "/")}}}],
+                    "artifactLocation": {"uri": _uri(s.file)}}}],
             } for s in skipped],
         }]
     doc = {
@@ -89,8 +126,10 @@ h1{margin:0;font-size:28px;letter-spacing:.35em;color:#ff5f5f;font-weight:700}
 .name{margin:2px 0}
 pre{margin:6px 0;padding:8px 10px;background:#141414;color:#9e9e9e;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
 .fix{color:#8a8a8a}
+.fix code{color:#5fd75f;font:inherit;word-break:break-word}
 .ok{color:#5fd75f}
-.note{color:#6c6c6c;margin-top:30px}
+.note{color:#8a8a8a;margin-top:30px;word-break:break-word}
+.note summary{cursor:pointer}
 .hide{display:none}
 """
 
@@ -103,11 +142,18 @@ cards.forEach(function(c){c.classList.toggle('hide',s!=='ALL'&&c.getAttribute('d
 });});
 """
 
+def _example(f: Finding) -> str:
+    """One line that does it the right way, in the language of the file."""
+    rule = _RULE_BY_ID.get(f.rule_id)
+    line = right_way(rule, file_kind(f.file.partition(" (commit ")[0])) if rule else ""
+    return f'<div class="fix">for example: <code>{html.escape(line)}</code></div>' if line else ""
+
+
 _CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
 
 
 def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile] = (),
-            generated: str = "") -> str:
+            generated: str = "", notes: Sequence[str] = (), ignored: Sequence[Ignored] = ()) -> str:
     """One self-contained page (no external files, no network). Everything that comes from the
     scanned code is escaped."""
     esc = html.escape
@@ -121,12 +167,19 @@ def as_html(findings: List[Finding], version: str, skipped: Sequence[SkippedFile
             f'<article class="f {esc(f.severity)}" data-sev="{esc(f.severity)}">'
             f'<div class="top"><span class="sev">[{esc(f.severity)}]</span> {esc(f.rule_id)} &nbsp; '
             f'{esc(f.file)}:{f.line}</div>'
-            f'<div class="name">{esc(f.name)} <span class="top">({esc(f.cwe)})</span></div>'
+            f'<div class="name">{esc(f.name)} <span class="top">({esc(f.cwe)}), '
+            f'confidence: {esc(f.confidence)}</span></div>'
             f'<pre>{esc(f.snippet)}</pre>'
-            f'<div class="fix">fix: {esc(f.fix)}</div></article>')
+            f'<div class="fix">fix: {esc(f.fix)}</div>{_example(f)}</article>')
     body = "\n".join(cards) if cards else '<p class="ok">No issues found.</p>'
-    notes = "".join(f'<div>skipped {esc(s.file)}: {esc(s.reason)}</div>' for s in skipped)
-    note_block = f'<div class="note">{notes}</div>' if notes else ""
+    foot = [f"<div>{esc(note)}</div>" for note in notes]
+    foot += [f"<div>skipped {esc(s.file)}: {esc(s.reason)}</div>" for s in skipped]
+    if ignored:
+        rows = "".join(f"<div>{esc(i.finding.rule_id)} {esc(i.finding.file)}:{i.finding.line}"
+                       + (f" until {esc(i.until)}" if i.until else "") + f": {esc(i.reason or 'no reason given')}</div>"
+                       for i in ignored)
+        foot.append(f"<details><summary>What the comments ignore</summary>{rows}</details>")
+    note_block = f'<div class="note">{"".join(foot)}</div>' if foot else ""
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

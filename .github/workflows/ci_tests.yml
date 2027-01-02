@@ -20,3 +20,22 @@ jobs:
       - run: pytest
       - name: Self-scan
         run: python -m codesentry .
+
+  systems:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./        # our own action, with the Python that the runner has
+        with:
+          only-changed: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: pytest
