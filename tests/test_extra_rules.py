@@ -54,6 +54,7 @@ CASES = [
     ("CS-XSS-003", "a.js", "el.insertAdjacentHTML('beforeend', html)\n", "el.textContent = t\n"),
     ("CS-XSS-004", "a.js", "w.postMessage(data, '*')\n", "w.postMessage(data, 'https://app.example.org')\n"),
     ("CS-XSS-005", "a.js", "window.addEventListener('message', h)\n", "window.addEventListener('click', h)\n"),
+    ("CS-XSS-006", "a.py", "make_response('<p>' + request.args['q'])\n", "render_template('a.html', q=request.args['q'])\n"),
     ("CS-RED-001", "a.js", "location.href = new URLSearchParams(location.search).get('next')\n", "location.href = '/home'\n"),
     ("CS-RED-002", "a.py", "return redirect(request.args.get('next'))\n", "return redirect(url_for('home'))\n"),
     ("CS-SSR-001", "a.py", "r = requests.get(request.args['url'])\n", "r = requests.get('https://api.internal/x')\n"),

@@ -17,7 +17,7 @@ def _hits(tmp_path, line, name="a.py"):
 
 @pytest.mark.parametrize("line,name", [
     (f'eval(run("{KEY}"))', "a.py"),
-    (f'subprocess.run("deploy --key {KEY}", shell=True)', "a.py"),
+    (f'subprocess.run("deploy --key {KEY} " + env, shell=True)', "a.py"),
     (f'el.innerHTML = "<a data-k={KEY}>" + name;', "a.js"),
     (f'eval(x)  # {KEY} codesentry:ignore[CS-SEC-001]', "a.py"),      # silenced, and still hidden
 ])

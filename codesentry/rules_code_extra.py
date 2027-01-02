@@ -89,6 +89,10 @@ CODE_RULES = [
     _r("CS-XSS-005", "message listener (check event.origin)", "LOW", "CWE-346",
        r"addEventListener\s*\(\s*[\"']message[\"']",
        "Verify event.origin against an allow-list before using event.data.", exts=WEB, confidence="LOW"),
+    _r("CS-XSS-006", "Request data in the HTML of the answer", "MEDIUM", "CWE-79",
+       r"\b(?:return|make_response\(|HttpResponse\(|HTMLResponse\(|Markup\(|mark_safe\()[^\n]{0,300}(?:\+|\{|%)\s{0,20}(?:\(\s{0,20})?request\.(?:args|form|values|GET|POST)\b",
+       "Put it in a template (render_template escapes it) or through markupsafe.escape first.",
+       exts=frozenset({".py"}), confidence="HIGH"),
     # ------------------------------------------------------------ redirects / SSRF / paths
     _r("CS-RED-001", "Client-side redirect from URL data", "MEDIUM", "CWE-601",
        r"\b(?:window\.)?location(?:\.href|\.assign|\.replace)?\s*(?:=(?!=)|\()\s*[^;\n]{0,300}\b(?:location\.(?:hash|search)|document\.referrer|URLSearchParams)",
@@ -224,7 +228,7 @@ CODE_RULES = [
        "node-serialize executes code on unserialize; use JSON.", exts=JS),
     # ------------------------------------------------------------ XXE
     _r("CS-XXE-001", "XML external entities enabled", "HIGH", "CWE-611",
-       r"LIBXML_NOENT|libxml_disable_entity_loader\s*\(\s*(?:false|0)|resolve_entities\s*=\s*True|\bnoent\s*:\s*true|DtdProcessing\s*=\s*DtdProcessing\.Parse|XmlResolver\s*=\s*new\s+XmlUrlResolver|setFeature\s*\(\s*\"[^\"]*external-(?:general|parameter)-entities\"\s*,\s*true\s*\)|\bsetExpandEntityReferences\s*\(\s*true|<!ENTITY\s+\w+\s+SYSTEM",
+       r"LIBXML_NOENT|libxml_disable_entity_loader\s*\(\s*(?:false|0)|resolve_entities\s*=\s*True|feature_external_[gp]es\s*,\s*(?:True|1)\b|\bnoent\s*:\s*true|DtdProcessing\s*=\s*DtdProcessing\.Parse|XmlResolver\s*=\s*new\s+XmlUrlResolver|setFeature\s*\(\s*\"[^\"]*external-(?:general|parameter)-entities\"\s*,\s*true\s*\)|\bsetExpandEntityReferences\s*\(\s*true|<!ENTITY\s+\w+\s+SYSTEM",
        "Disable DTDs and external entities in the XML parser.", exts=CODE_EXTS | frozenset({".xml"})),
     _r("CS-XXE-002", "Java XML factory (check XXE hardening)", "LOW", "CWE-611",
        r"\b(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory)\.newInstance\s*\(",

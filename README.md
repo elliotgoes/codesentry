@@ -182,14 +182,14 @@ A local `.env` that git ignores is scanned as well. If you don't want that on yo
 
 ## Rules
 
-CodeSentry ships 192 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
+CodeSentry ships 193 rules. Every finding shows its rule ID, CWE and a fix suggestion. List them with `python -c "from codesentry.rules_db import RULES; [print(r.id, r.severity, r.name) for r in RULES]"`.
 
 | Area | Rule IDs | What it catches |
 |---|---|---|
 | Secrets | CS-SEC-001..091 | keys of about 90 services, known by their own format whatever the variable is called: AWS, GitHub, GitLab, Slack, npm, PyPI, Docker Hub, Stripe, Mercado Pago, Google, Azure, Grafana, Vault, Supabase, OpenAI and other AI services; private/PGP keys; JWTs; hardcoded passwords, with or without quotes, also assigned through brackets (`config['password'] = ...`), in PHP arrays, `define()` and Ruby hashes; credentials in URLs, Basic headers and `.netrc`; ASP.NET machineKey |
 | Injection | CS-INJ-001..016 | `eval`/`exec`, OS commands, SQL/NoSQL/LDAP/XPath built from variables, SSTI, PHP command calls, LLM output executed as code |
 | Files and requests | CS-PTH, CS-LFI, CS-SSR, CS-RED, CS-UPL | path traversal, file inclusion, SSRF, open redirects, unsafe uploads |
-| XSS and DOM | CS-XSS-001..005 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners |
+| XSS and DOM | CS-XSS-001..006 | `dangerouslySetInnerHTML`, `v-html`, HTML sinks, `postMessage('*')`, message listeners, request data in the HTML of a Python answer |
 | Web config | CS-CSR, CS-COR, CS-CFG-003/004, CS-HST, CS-SES, CS-GQL, CS-PRO, CS-PUB | disabled CSRF, loose CORS, trust proxy, wildcard hosts, cookie flags, GraphQL introspection, prototype pollution, secrets in variables that go to the browser (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`...) |
 | Auth and crypto | CS-JWT, CS-CRY, CS-TLS | unverified JWTs, MD5/SHA-1, ECB/DES/RC4, fast password hashes, predictable random numbers, disabled TLS checks |
 | Deserialization and XML | CS-DES-001..011, CS-XXE | pickle, PHP `unserialize`, Java/.NET/Ruby/Node gadgets, ViewState MAC off, XXE |
@@ -198,6 +198,20 @@ CodeSentry ships 192 rules. Every finding shows its rule ID, CWE and a fix sugge
 | Cloud and Terraform | CS-IAM, CS-TF | wildcard principals/actions, public ACLs, open security groups, IMDSv1, unencrypted storage |
 | Frameworks | CS-CFG-005..010 | Spring Actuator/H2, Laravel/PHP debug, ASP.NET trace and debug |
 | Memory safety and misc | CS-MEM-001, CS-CFG-001/002 | `gets`/`strcpy`, debug mode, bind to `0.0.0.0` |
+
+### Python is read by its structure
+
+Most files are checked line by line. Python files are read with Python's own parser, so CodeSentry knows what a name stands for (`from os import system as run`), what a variable holds at that point, where a call of several lines ends, and what is only a docstring. It also follows data from a request (Flask, Django, FastAPI, Tornado, Bottle, AWS Lambda) to the place where it does harm:
+
+```python
+name = request.args["file"]
+path = os.path.join(UPLOADS, name)
+open(path)                                      # CS-PTH-001, HIGH
+
+os.system("ping -c 1 " + shlex.quote(host))     # nothing to report
+```
+
+A fixed text, a number and the parameters of a query are not reported. After a check such as `if name in ALLOWED`, the value is no longer taken as certain trouble. Values are followed inside a function, not from one function or file to another. The code is only read, never run. What this version of Python cannot read (Python 2, a template) is checked line by line, like the other languages.
 
 ## GitHub Actions
 
@@ -239,7 +253,7 @@ A new rule goes in one of the `codesentry/rules_*.py` files, and its example in 
 
 ## Limitations
 
-CodeSentry is pattern-based: it may produce false positives and cannot replace a full security review or a data-flow SAST tool. Use it as a fast first line of defense.
+CodeSentry looks for patterns, in Python by the structure of the code and in the other languages line by line. It may produce false positives, it does not follow a value from one function or file to another, and it cannot replace a full security review or a data-flow SAST tool. Use it as a fast first line of defense.
 
 ## License
 

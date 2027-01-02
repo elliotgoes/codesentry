@@ -9,12 +9,13 @@ import hmac
 import signal
 import fnmatch
 from bisect import bisect_left
-from dataclasses import dataclass, asdict, field
+from dataclasses import dataclass, asdict, field, replace
 from datetime import date
 from functools import lru_cache
 from itertools import repeat
 from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
 
+from . import python_reader
 from .rule_words import RuleIndex, index_rules, lines_to_check
 from .rules_db import (RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder,
                        strict_secret)
@@ -415,25 +416,44 @@ def _confidence(rule, match, example: bool) -> str:
 
 
 @lru_cache(maxsize=None)
-def _rules_for(ext: str) -> RuleIndex:
-    return index_rules([r for r in RULES if r.exts is None or ext in r.exts])
+def _rules_for(ext: str, not_needed: frozenset = frozenset()) -> RuleIndex:
+    return index_rules([r for r in RULES if (r.exts is None or ext in r.exts) and r.id not in not_needed])
 
 
-def _scan_lines(lines: List[str], ext: str, path: str, place: str = "",
-                ignored: Optional[List[Ignored]] = None) -> List[Finding]:
+@lru_cache(maxsize=None)
+def _rule_as(rule_id: str, confidence: str):
+    """The rule, as sure as the reader of the whole file is. "" is the rule's own confidence."""
+    rule = next(r for r in RULES if r.id == rule_id)
+    return replace(rule, confidence=confidence or rule.confidence, sure=None)
+
+
+_HERE = re.compile("")
+
+
+def _scan_lines(lines: List[str], ext: str, path: str, place: str = "", ignored: Optional[List[Ignored]] = None,
+                reading: Optional[python_reader.Reading] = None) -> List[Finding]:
     """`place`: the path inside the scanned folder, which says whether this is a test or an example.
-    What an ignore comment silences goes to `ignored`, if given."""
+    What an ignore comment silences goes to `ignored`, if given.
+    `reading`: what was found by reading the file as a whole, for the languages that have a reader."""
     findings: List[Finding] = []
     example = is_test_or_example(place)
     texts = is_translation(place or path)
-    for at, rules in lines_to_check(lines, _rules_for(ext)):
+    to_check = lines_to_check(lines, _rules_for(ext, python_reader.RULES if reading else frozenset()))
+    if reading:
+        to_check = sorted({**{num - 1: [] for num in reading.hits}, **dict(to_check)}.items())
+    for at, rules in to_check:
         num, line = at + 1, lines[at]
-        commented = _is_comment_line(line, ext)
+        commented = _is_comment_line(line, ext) or reading is not None and num in reading.prose
         found = [(rule, match) for rule in rules
                  if not commented or rule.id.startswith(_KEEP_IN_COMMENTS)
                  for match in rule.pattern.finditer(line)
                  if (rule.check is None or rule.check(match))
                  and not (texts and rule.id in _BY_NAME_RULES and not strict_secret(match))]
+        if reading and num in reading.hits:
+            told = {rule_id for rule_id, _, _ in reading.hits[num]}
+            found = [(rule, match) for rule, match in found if rule.id not in told]
+            found += [(_rule_as(rule_id, confidence), _HERE.match(line, column))
+                      for rule_id, column, confidence in reading.hits[num]]
         if not found:
             continue
         marks = _marks(lines, at)
@@ -483,7 +503,9 @@ def scan_file(path: str, max_file_bytes: Optional[int] = MAX_FILE_BYTES,
             skipped.append(SkippedFile(path, f"could not be read ({exc.strerror or exc})"))
         return []
 
-    return _scan_lines(lines, file_kind(path), path, place, ignored)
+    kind = file_kind(path)
+    reading = python_reader.read_python("".join(lines)) if kind == ".py" else None
+    return _scan_lines(lines, kind, path, place, ignored, reading)
 
 
 def place_of(file: str, scanned: str) -> str:

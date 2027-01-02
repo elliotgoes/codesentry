@@ -47,6 +47,7 @@ EXAMPLES: Dict[str, Dict[str, Tuple[str, str]]] = {
                    ".rb": ('User.find_by_sql("SELECT * FROM users WHERE id = #{id}")', "User.where(id: id)")},
     # ------------------------------------------------------------ files and requests
     "CS-LFI-001": {".php": ("include($_GET['page'] . '.php');", "$file = PAGES[$_GET['page']] ?? 'home.php';")},
+    "CS-XSS-006": {".py": ('make_response("<h1>Hello " + request.args["name"] + "</h1>")', 'render_template("hello.html", name=request.args["name"])')},
     "CS-PTH-001": {".py": ('send_file(request.args["name"])', "send_from_directory(UPLOADS, secure_filename(name))")},
     "CS-PTH-002": {".php": ("unlink('files/' . $_POST['name']);", "unlink('files/' . basename($name));")},
     "CS-UPL-001": {".py": ("file.save(os.path.join(UPLOADS, file.filename))", 'file.save(os.path.join(UPLOADS, f"{uuid4()}.png"))')},

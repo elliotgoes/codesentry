@@ -45,7 +45,7 @@ def test_fold_agrees_with_ignorecase():
     assert len(fold(everything)) == len(everything)     # offsets still point at the same line
 
 
-def _everywhere(ext):
+def _everywhere(ext, not_needed=frozenset()):
     """The same rules, all of them on every line."""
     rules = [r for r in RULES if r.exts is None or ext in r.exts]
     return rule_words.RuleIndex(rules, None, {}, frozenset(range(len(rules))))
