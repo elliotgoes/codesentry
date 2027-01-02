@@ -139,6 +139,56 @@ def test_names_hashes_and_commands_are_not_secrets(tmp_path, name, line):
     assert _hits(tmp_path, name, line + "\n") == []
 
 
+@pytest.mark.parametrize("name,line,secret", [
+    (".env", "MINIO_SECRET_KEY=minioadmin", "minioadmin"),                  # a plain word that is all the line says
+    ("app.ini", "jwt_secret = supersecret", "supersecret"),
+    ("docker-compose.yml", "      AWS_SECRET_ACCESS_KEY: minio123", "minio123"),
+    ("run.sh", "  -e POSTGRES_PASSWORD=mydatabase \\", "mydatabase"),       # one argument per line
+    ("run.sh", "-Djavax.net.ssl.trustStorePassword=keepitsafe \\", "keepitsafe"),
+    ("app.yml", "password: pa$$word1", "pa$$word1"),                         # docker-compose writes $ as $$
+    (".env", "DB_PASSWORD=@dmin123", "@dmin123"),
+    (".env", "VAULT_TOKEN=s." + A[:24], A[:24]),                             # dots do not make it a name
+    ("app.yml", "senha: Cora\u00e7\u00e3o123", "Cora\u00e7\u00e3o123"),
+])
+def test_weak_and_unusual_secrets_are_reported_and_masked(tmp_path, name, line, secret):
+    found = _hits(tmp_path, name, line + "\n")
+    assert len(found) == 1 and secret not in found[0].snippet
+
+
+@pytest.mark.parametrize("name,line", [
+    ("users.yml", "    update_password: on_create"),                         # Ansible
+    ("server.yml", "client_auth: jwt,cert"),
+    ("postgresql.conf", "password_encryption = scram-sha-256"),
+    ("key.yml", "passphrase_encoding: base64"),
+    ("app.ini", "REFRESH_TOKEN_LIFETIME = 1209600"),
+    ("app.yml", "passwordMtime: 2026-12-31T10:00:00Z"),
+    ("app.yml", "item: {secret: true}"),
+    ("values.yaml", "tlsSecret: my-k8s-tls"),
+    ("app.yml", "api_key: provider-key"),
+    (".env", "MAPS_API_KEY=maps-api-key"),                                   # what to put there
+    ("search.yml", "tokens.0.token: unders\u00f8g"),                          # text in another language
+    ("form.yml", "password: Palavra-passe"),
+    ("app.yml", "secret: registry-login"),
+    ("app.yml", "secret: urn:k8s:secret:db1:key"),                           # where the secret is
+    ("app.yml", "password: vault:secret/data/db1#password"),
+    ("app.yml", "password: item.login_2"),
+    ("app.properties", "mail.reset.password.body=com/acme/mail/reset_password.tmpl"),
+    ("db.conf", "password=@DB_PASSWORD_1@"),                                 # filled in by the build
+    ("openapi.yaml", "token: LOGIN_ERROR_VIEW?error={msg}"),
+    ("fix.sh", "sed -i 's/^password=.*$/password=\\1/' app.ini"),
+    ("pnpm-lock.yaml", "      '@azure/core-auth': 1.10.0(supports-color@8.1.1)"),
+    ("sealed.yaml", "    password: AgB" + A * 8),                            # encrypted to be committed
+])
+def test_settings_references_and_encrypted_values_are_not_secrets(tmp_path, name, line):
+    assert _hits(tmp_path, name, line + "\n") == []
+
+
+def test_what_closes_a_list_is_not_part_of_the_secret(tmp_path):
+    plain, comma, both = _hits(tmp_path, "app.yml", f"password: {SECRET}\npassword: {SECRET},\n- {{password: {SECRET}}}\n")
+    assert plain.fingerprint == comma.fingerprint == both.fingerprint
+    assert SECRET not in comma.snippet + both.snippet
+
+
 def test_quoted_values_are_left_to_the_quoted_rule(tmp_path):
     path = _write(tmp_path, ".env", f'DB_PASSWORD="{SECRET}"\n')
     assert [f.rule_id for f in scan_file(path)] == [QUOTED]

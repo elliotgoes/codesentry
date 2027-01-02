@@ -16,7 +16,8 @@ from itertools import repeat
 from typing import Callable, Iterable, List, NamedTuple, Optional, Tuple
 
 from .rule_words import RuleIndex, index_rules, lines_to_check
-from .rules_db import RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder
+from .rules_db import (RULES, SEVERITY_ORDER, PLACEHOLDER_HINTS, CODE_EXTS, CONFIG_EXTS, is_placeholder,
+                       strict_secret)
 
 # Dependencies, what tools build, and their caches, which quote the code: .pytest_cache holds the name
 # of every test, with its parameters, in a file without extension.
@@ -390,6 +391,23 @@ def is_test_or_example(path: str) -> bool:
             or _TEST_CLASS.fullmatch(name) is not None)
 
 
+# Files that hold the texts of an interface in each language: locales/es/login.json, lang/de.php, pt-BR.json,
+# messages_de.properties. Measured on 1,049 packages: not "login.cy.js", which is a Cypress test, and not a
+# "messages" folder, which is usually code.
+_LANGUAGE = ("(?:ar|az|be|bg|bn|bs|ca|cs|cy|da|de|el|en|eo|es|et|eu|fa|fi|fil|fr|ga|gl|gu|he|hi|hr|hu|hy|id|is|it|iw|ja|ka|kk"
+             "|km|kn|ko|ky|lt|lv|mk|ml|mn|mr|ms|my|nb|ne|nl|nn|no|pa|pl|pt|ro|ru|si|sk|sl|sq|sr|sv|sw|ta|te|th|tl|tr|uk|ur"
+             "|uz|vi|zh)(?:[-_@][a-z0-9]{2,8}){0,2}")
+_TRANSLATION = re.compile(
+    r"(?i)(?:^|[\\/])(?:(?:[^\\/]*[-_.])?(?:locales?|i18n|l10n|translations?|locali[sz]ations?)(?:[-_.][^\\/]*)?(?:$|[\\/])"
+    r"|(?:lang|langs|languages?|nls|phrases)[\\/].*\.(?:json|ya?ml|php|[jt]s|properties|ini|xml|resx|toml)$"
+    r"|" + _LANGUAGE + r"\.(?:json|ya?ml|php)$|(?:[^\\/]*_" + _LANGUAGE + r"|messages|language)\.properties$)")
+
+
+def is_translation(path: str) -> bool:
+    """There "password" is followed by its translation, so only a value that no text looks like is a secret."""
+    return _TRANSLATION.search(path) is not None
+
+
 def _confidence(rule, match, example: bool) -> str:
     """The rule's own, one level down for a weak value and one more in a test, example or document."""
     level = SEVERITY_ORDER[rule.confidence] - (rule.sure is not None and not rule.sure(match)) - example
@@ -407,13 +425,15 @@ def _scan_lines(lines: List[str], ext: str, path: str, place: str = "",
     What an ignore comment silences goes to `ignored`, if given."""
     findings: List[Finding] = []
     example = is_test_or_example(place)
+    texts = is_translation(place or path)
     for at, rules in lines_to_check(lines, _rules_for(ext)):
         num, line = at + 1, lines[at]
         commented = _is_comment_line(line, ext)
         found = [(rule, match) for rule in rules
                  if not commented or rule.id.startswith(_KEEP_IN_COMMENTS)
                  for match in rule.pattern.finditer(line)
-                 if rule.check is None or rule.check(match)]
+                 if (rule.check is None or rule.check(match))
+                 and not (texts and rule.id in _BY_NAME_RULES and not strict_secret(match))]
         if not found:
             continue
         marks = _marks(lines, at)

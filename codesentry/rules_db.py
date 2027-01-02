@@ -113,8 +113,11 @@ _ONLY_LETTERS = re.compile(r"(?i)[^a-z0-9]")
 # Code between two quotes: a call, a template, "#{x}", "$user->token", "' + x", "bearer {token}".
 _CODE = re.compile(r"(?<!\w)[A-Za-z_]{3,}\([\w.,'\" ]*\)|\$t?\(|[$#]\{|\{\{|\{\$|\$\w+->|=>|<%|^null$|^\)+[.,;+ ]|^[`'\"]?\s*\+ "
                    r"|^(?i:bearer|basic|token) [{<(%]")
-# The name of a setting: form.password.label, messages.properties. Not a version or a JWT.
-_DOTTED_NAME = re.compile(r"(?!v\d|ey)[a-z_][a-z0-9_-]{0,24}(?:\.[a-zA-Z][\w-]{0,24})+\.?")
+# The name of a setting: form.password.label, messages.properties, or a kind of token in an editor
+# ("keyword.$0"). Not a version, a JWT or another random value: a name has at most one number in the middle of a word.
+_DOTTED_PART = r"[A-Za-z_-]{0,40}(?:\d[A-Za-z_-]{1,40})?\d{0,3}"
+DOTTED_NAME = r"(?!v\d|ey)[a-z_]" + _DOTTED_PART + r"(?:\.(?:[a-zA-Z_]|\$\d)" + _DOTTED_PART + r")+\.?"
+_DOTTED_NAME = re.compile(DOTTED_NAME)
 _PATH = re.compile(r"(?:\.{0,2}|~)/[\w.-]+(?:/[\w.-]*)*")
 _CONSTANT = re.compile(r"[A-Z]+(?:_[A-Z]+)+")  # the name of a variable: DB_PASSWORD
 # What is stored to check a password, not the password: $2b$10$..., {SHA}...
@@ -269,8 +272,17 @@ def _hardcoded_secret(m: "re.Match") -> bool:
             and len(value.split()) <= 6 and value[-1] not in ".?!:;,")
 
 
+# A URL that only shows the format: the port is a word, or "password" is the password of "host".
+_WORD_PORT = re.compile(r"(?!\[)[^/\s:]+:[^\W\d]")
+_HOST_WORD = re.compile(r"(?i)host(?:name)?(?![\w.-])")
+_PASSWORD_WORD = re.compile(r"(?i)pass(?:word|wd)?|pwd?|secret")
+
+
 def _url_credentials(m: "re.Match") -> bool:
-    """CS-SEC-008: skip documentation URLs such as https://user:<password>@example.com or user:****@host."""
+    """CS-SEC-008: skip documentation URLs such as https://user:<password>@example.com, user:****@host
+    or user:password@host:port."""
+    if _WORD_PORT.match(m.group("host")) or _HOST_WORD.match(m.group("host")) and _PASSWORD_WORD.fullmatch(m.group("secret")):
+        return False
     return not (_HIDDEN.fullmatch(m.group("secret")) or any(is_placeholder(m.group(g)) for g in ("user", "secret", "host")))
 
 

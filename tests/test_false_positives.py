@@ -105,3 +105,19 @@ def test_state_or_type_is_not_a_secret(tmp_path):
 def test_password_already_hidden_in_a_url_is_not_a_secret(tmp_path, hidden):
     assert _ids(tmp_path, "a.py", f"DSN = 'postgres://admin:{hidden}@db.internal/app'\n") == []
     assert _ids(tmp_path, "b.py", "DSN = 'postgres://admin:x-redPanda7@db.internal/app'\n") == ["CS-SEC-008"]
+
+
+@pytest.mark.parametrize("url", [
+    "https://user:password@host:port", "postgres://user:secret@host/db", "mysql://root:pass@hostname:3306/app",
+    "https://usu\u00e1rio:senha@servidor:porta", "http://u:p4ssw0rd@proxy:PORT",
+])
+def test_a_url_that_only_shows_the_format_is_not_a_credential(tmp_path, url):
+    assert _ids(tmp_path, "a.yml", f"# {url}\n") == []
+
+
+@pytest.mark.parametrize("url", [
+    "postgres://app:hunter22@db:5432/x", "postgres://app:password@db.internal/x", "postgres://app:hunter22@host:5432/x",
+    "http://app:hunter22@[2001:db8::1]:5432/x", "amqp://app:secret@host.docker.internal/x", "nats://app:hunter22@host2:4222",
+])
+def test_a_url_with_a_real_host_still_is(tmp_path, url):
+    assert _ids(tmp_path, "a.yml", f"url: {url}\n") == ["CS-SEC-008"]
