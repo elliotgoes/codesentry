@@ -300,7 +300,7 @@ RULES = [
        r"\b(?P<secret>AIza[0-9A-Za-z_\-]{35})\b",
        "Restrict/rotate the key and load it from environment variables.", True, reveal=4),
     _r("CS-SEC-006", "JSON Web Token in source", "MEDIUM", "CWE-798",
-       r"\b(?P<secret>eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b",
+       r"\b(?P<secret>eyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b",
        "Do not hardcode tokens; issue them at runtime.", True, reveal=3),
     _r("CS-SEC-007", "Hardcoded password / secret", "HIGH", "CWE-798",
        SECRET_KEY + r"(?:(?P<index>['\"]?\s*\])\s*=|['\"]?\s*[:=])"
@@ -340,7 +340,7 @@ RULES = [
        r"\bpickle\.loads?\s*\(",
        "Never unpickle untrusted data; use JSON or a safe format.", exts=PY, confidence="MEDIUM"),
     _r("CS-DES-002", "yaml.load without SafeLoader", "MEDIUM", "CWE-502",
-       r"\byaml\.load\s*\((?![^)]*Safe)",
+       r"\byaml\.load\s*\((?![^)]{0,300}Safe)",
        "Use yaml.safe_load.", exts=PY, confidence="MEDIUM"),
     # ------------------------------------------------------------ crypto / TLS
     _r("CS-CRY-001", "Weak hash (MD5/SHA-1)", "MEDIUM", "CWE-327",
@@ -352,7 +352,7 @@ RULES = [
        "Keep certificate verification enabled.", exts=CODE_EXTS,
        check=lambda m: "jwt" not in m.string.lower()),   # jwt.decode(verify=False) is CS-JWT-001
     _r("CS-CRY-003", "Non-crypto RNG for secrets", "LOW", "CWE-338",
-       r"(?i)(?:token|password|secret|key)\w{0,40}\s*=.*\brandom\.",  # bounded: linear on long lines
+       r"(?i)(?:token|password|secret|key)\w{0,40}\s*=.{0,200}\brandom\.",  # bounded: linear on long lines
        "Use the secrets module / a CSPRNG.", exts=PY, confidence="MEDIUM"),
     # ------------------------------------------------------------ memory safety
     _r("CS-MEM-001", "Unsafe C function", "HIGH", "CWE-120",

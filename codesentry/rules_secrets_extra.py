@@ -118,7 +118,7 @@ SECRET_RULES = [
        r"(?i)Authorization[\"']?\s*[:=,]\s*[\"']Basic\s+(?P<secret>[A-Za-z0-9+/]{12,}={0,2})[\"']",
        "Build the header at runtime from credentials kept in a secret manager.", True),
     _r("CS-SEC-022", "Hardcoded ASP.NET machineKey", "HIGH", "CWE-798",
-       r"<machineKey\s[^>]*(?:validationKey|decryptionKey)\s*=\s*[\"'](?P<secret>[0-9A-Fa-f]{32,})[\"']",
+       r"<machineKey\s[^>]{0,1000}(?:validationKey|decryptionKey)\s*=\s*[\"'](?P<secret>[0-9A-Fa-f]{32,})[\"']",
        "Generate keys per environment and keep them out of source; a leaked key allows forged ViewState.",
        True, exts=CONFIG_NET | frozenset({".aspx"})),
     # CS-SEC-007 needs quotes around the value, and these files mostly have none: DB_PASSWORD=... in
